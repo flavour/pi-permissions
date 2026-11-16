@@ -140,3 +140,49 @@ c511932a45c8bd46c5bc99095b7c0cc51d1f0810efe5f55e48d13a709968ea09  plugins/auto-m
 90ad723bb4f2900132df305eb0745c10cddac681f9257d8ae8e4428ec49e6e9d  plugins/auto-mode/src/decision-context.ts
 88a575bb478267f07d2d69c60198575aaa07b8e997df669ad02c7467f480fc33  plugins/auto-mode/src/systemone-candidate.ts
 ```
+
+## M4a/M4b (2026-11-17): reuse confined to this repository
+
+M4a (durable capture) and M4b (offline explain and re-score) adopted **no external
+source material**. Everything shipped reuses code already in this repository:
+
+| This package | Built on | Why no new provenance entry is needed |
+| --- | --- | --- |
+| `src/capture.ts` | `src/records.ts` private-directory discipline (`0700` dir, `0600` file, segment naming), `src/ask.ts` `maskSecrets()` | Both are this repository's own code, written for M3/M2 respectively. Capture reuses the masking function rather than writing a second one, so outbound masking and recorded masking cannot drift. |
+| `src/replay.ts` | `src/decisions/aggregate.ts` (production aggregation), `src/decisions/profile.ts` (`profileIdentity()`), `src/records.ts`/`src/capture.ts` readers, `src/ask.ts` `visible()` | The offline re-score calls the **same** aggregation function the live gate calls. A replay that reimplemented aggregation would report a verdict no runtime ever produced. |
+| `scripts/replay.ts`, `scripts/fixtures/serve.ts` | `src/replay.ts`, `scripts/fixtures/endpoint.ts` | Operator CLI and a fixture runner over the existing loopback fixture. The fixture gained an optional pinned port so `--live` can be exercised without a real endpoint. |
+| `docs/M4-CAPTURE-REPLAY.md` | `PLAN.md` M4a/M4b requirements | Records which historical M3 fields are absent rather than reconstructing them. |
+
+No prompt text, corpus rows, labels, or profile definitions were imported from
+either external source (`docs/REUSE.md` §Source identities and license findings
+still records both as unresolved for copying). The capture schema, privacy
+contract, and replay/refusal behavior are written for this package. The unresolved
+license gaps above are unchanged by this work and still block copying upstream
+material.
+
+## Platform findings recorded while building M4a/M4b
+
+These are Node/platform facts that changed how this package stores and reports
+evidence. They are recorded here because they were found by testing against the real
+behaviour, not by reading it, and two of them were live defects.
+
+- **`mode` on `appendFileSync` applies only when the file is created.** An existing
+  file keeps its current mode, so requesting `0o600` on every append does not tighten
+  a segment that a previous write, or an operator, had left at `0644`. Verified: a
+  0644 segment stayed 0644 after an append that asked for `0o600`. `appendSegment()`
+  now `fchmodSync`s the opened descriptor on every write.
+- **`appendFileSync` opens without `O_NOFOLLOW` and follows a symlink planted at the
+  target path.** Checking that the *directory* is not a symlink does not help — the
+  destination itself has to be opened with `O_NOFOLLOW`. Verified against the
+  unpatched code first: `INJECTED` landed in the symlink target outside the private
+  directory. `src/records.ts` already did this correctly; capture did not.
+- **`getAgentDir()` is the root for both private streams**, which are distinct:
+  records live in `pi-permissions-records/`, bundles in `pi-permissions/`. A bundle is
+  only meaningful while the record it points at survives, so capture is coupled to
+  `records` on purpose and says so in a config diagnostic rather than collecting
+  bundles nobody can replay.
+- **`Usage` mapping remains incomplete for reasoning models.** A response carrying
+  `usage.reasoningTokens` still lands as an empty `usage` through
+  `createInvokedChatCompletion` → `completeJson`, so recorded latency is the only
+  timing evidence a bundle can rely on. Unchanged by this work; recorded again because
+  capture now has to state what it could *not* record.

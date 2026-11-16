@@ -19,6 +19,7 @@ import { canonical, getProfile } from "./decisions/profile.js";
 import type { EndpointControls } from "./decisions/propose.js";
 import {
   createModelJudge,
+  type ModelContextSnapshot,
   type ModelJudge,
   type ModelProposal,
 } from "./decisions/propose.js";
@@ -184,6 +185,7 @@ export function toAssessment(
   proposal: ModelProposal,
   mode: ConsultantMode,
   shared = false,
+  context?: ModelContextSnapshot,
 ): ModelAssessment {
   // Only a reading the endpoint actually produced can carry authority. An
   // operational bound or a failed send is not a model opinion, so it grants
@@ -213,6 +215,8 @@ export function toAssessment(
     ...(proposal.breaker === undefined ? {} : { breaker: proposal.breaker }),
     ...(proposal.queue === undefined ? {} : { queue: proposal.queue }),
     ...(shared || proposal.shared ? { shared: true } : {}),
+    outbound: proposal.outbound,
+    ...(context === undefined ? {} : { modelContext: context }),
   };
 }
 
@@ -223,9 +227,12 @@ export const createShadowConsultant = (
 ): ModelAdapter | undefined => createModelConsultant(status, "shadow", deps);
 
 /** A proposal always carries `authority: none`; kept for existing shadow tests. */
-export function toShadowAssessment(proposal: ModelProposal): ModelAssessment {
+export function toShadowAssessment(
+  proposal: ModelProposal,
+  context?: ModelContextSnapshot,
+): ModelAssessment {
   return {
-    ...toAssessment(proposal, "shadow"),
+    ...toAssessment(proposal, "shadow", false, context),
     authority: "none",
   };
 }

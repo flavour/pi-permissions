@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getProfile } from "./decisions/profile.js";
+import { type Schema, schemaIssues } from "./schema.js";
 
 export const EXTENSION_ID = "pi-permissions";
 
@@ -37,6 +38,22 @@ export interface ModelOperationalConfig {
   readonly dedupe: boolean;
 }
 
+/**
+ * M4a evidence-capture bounds. These limit how much evidence is *written*; they
+ * cannot make a bundle authoritative, and capture itself grants no authority.
+ */
+export interface ModelCaptureConfig {
+  readonly enabled: boolean;
+  /** Per-bundle ceiling, checked against the exact bytes being written. */
+  readonly maxBundleBytes: number;
+  /** Per-file ceiling for the whole capture log. */
+  readonly maxFileBytes: number;
+  /** Ceiling across the capture directory, enforced before a new file is created. */
+  readonly maxTotalBytes: number;
+  /** Ceiling on capture-file count; oldest are pruned only when the byte ceiling binds. */
+  readonly maxFiles: number;
+}
+
 export const OPERATIONAL_DEFAULTS: ModelOperationalConfig = Object.freeze({
   concurrency: 1,
   maxQueue: 2,
@@ -44,6 +61,19 @@ export const OPERATIONAL_DEFAULTS: ModelOperationalConfig = Object.freeze({
   breakerFailures: 3,
   breakerCooldownMs: 60_000,
   dedupe: false,
+});
+
+/**
+ * Capture is **off by default**. Bundles hold raw user intent, cwd, branch and
+ * the masked command, so collecting them is an explicit operator decision rather
+ * than a side effect of turning the model on.
+ */
+export const CAPTURE_DEFAULTS: ModelCaptureConfig = Object.freeze({
+  enabled: false,
+  maxBundleBytes: 65_536,
+  maxFileBytes: 1_048_576,
+  maxTotalBytes: 33_554_432,
+  maxFiles: 200,
 });
 
 export interface ModelConfig {
@@ -57,6 +87,7 @@ export interface ModelConfig {
   };
   readonly maxPayloadTokens: number;
   readonly operational: ModelOperationalConfig;
+  readonly capture: ModelCaptureConfig;
 }
 
 /** Resolved model posture. `invalid` means the model is off and the reason is shown. */
@@ -71,6 +102,22 @@ export interface ModelStatus {
   readonly diagnostic?: string;
 }
 
+/**
+ * Capture posture after resolution. `enabled` is what the gate acts on; a
+ * `diagnostic` explains why a configured capture will not run, so an operator
+ * who switched evidence on is never silently collecting nothing.
+ */
+export interface CapturePosture {
+  readonly enabled: boolean;
+  readonly retention: ModelCaptureConfig;
+  readonly diagnostic?: string;
+}
+
+export const CAPTURE_OFF: CapturePosture = Object.freeze({
+  enabled: false,
+  retention: CAPTURE_DEFAULTS,
+});
+
 export interface LoadedConfig {
   readonly config: PolicyConfig;
   readonly status: "missing" | "valid" | "invalid";
@@ -78,23 +125,17 @@ export interface LoadedConfig {
   readonly revision: string;
   /** Model posture for this exact snapshot, derived from the validated block. */
   readonly model: ModelStatus;
+  /**
+   * Whether evidence capture actually runs, with the reason when it does not.
+   *
+   * Reported even when off: an operator who enabled `model.capture` and sees no
+   * files needs to know which prerequisite was missing, rather than assuming the
+   * gate silently collected nothing.
+   */
+  readonly capture: CapturePosture;
   /** Safe to display: never includes config contents or OS error messages. */
   readonly diagnostic?: string;
 }
-
-type Schema = Readonly<{
-  type: "object" | "array" | "string" | "boolean" | "integer";
-  const?: number;
-  minLength?: number;
-  maxLength?: number;
-  pattern?: string;
-  minimum?: number;
-  maximum?: number;
-  properties?: Readonly<Record<string, Schema>>;
-  required?: readonly string[];
-  additionalProperties?: false;
-  items?: Schema;
-}>;
 
 /** M3 model block. `enforce` needs an acknowledgement and provisional limits. */
 const modelSchema = {
@@ -132,6 +173,19 @@ const modelSchema = {
         breakerFailures: { type: "integer", minimum: 2, maximum: 20 },
         breakerCooldownMs: { type: "integer", minimum: 1000, maximum: 600000 },
         dedupe: { type: "boolean" },
+      },
+    },
+    // M4a durable capture. Off unless switched on; it never changes what the
+    // endpoint receives, and a capture failure never blocks or approves.
+    capture: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        enabled: { type: "boolean" },
+        maxBundleBytes: { type: "integer", minimum: 1024, maximum: 262144 },
+        maxFileBytes: { type: "integer", minimum: 1024, maximum: 16777216 },
+        maxTotalBytes: { type: "integer", minimum: 16384, maximum: 268435456 },
+        maxFiles: { type: "integer", minimum: 1, maximum: 2000 },
       },
     },
   },
@@ -176,47 +230,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Only the schema vocabulary used above; not a general JSON Schema engine. */
-function conforms(value: unknown, schema: Schema): boolean {
-  switch (schema.type) {
-    case "object": {
-      if (!record(value)) return false;
-      const properties = schema.properties ?? {};
-      return (
-        (schema.required ?? []).every((key) => Object.hasOwn(value, key)) &&
-        Object.keys(value).every((key) => {
-          const child = Object.hasOwn(properties, key)
-            ? properties[key]
-            : undefined;
-          return child !== undefined && conforms(value[key], child);
-        })
-      );
-    }
-    case "array":
-      return (
-        Array.isArray(value) &&
-        value.every(
-          (item) => schema.items !== undefined && conforms(item, schema.items),
-        )
-      );
-    case "string":
-      return (
-        typeof value === "string" &&
-        value.length >= (schema.minLength ?? 0) &&
-        (schema.pattern === undefined ||
-          new RegExp(schema.pattern, "u").test(value))
-      );
-    case "boolean":
-      return typeof value === "boolean";
-    case "integer":
-      return (
-        Number.isInteger(value) &&
-        (schema.const === undefined || value === schema.const) &&
-        (schema.minimum === undefined || (value as number) >= schema.minimum) &&
-        (schema.maximum === undefined || (value as number) <= schema.maximum)
-      );
-  }
-}
+/** Validation itself lives in `src/schema.ts`; this file declares the vocabulary. */
 
 export const EMPTY_CONFIG: PolicyConfig = Object.freeze({
   version: 1,
@@ -291,16 +305,22 @@ function resolveModel(value: unknown): ModelStatus {
         ? value.maxPayloadTokens
         : DEFAULT_MAX_PAYLOAD_TOKENS,
     operational,
+    capture: resolveCaptureConfig(value.capture),
   });
   const profile = getProfile(config.profile);
+  // An invalid status carries no `config`: a block that was refused must not be
+  // readable by anything downstream, so no caller can act on settings that were
+  // rejected. Capture still has to *explain* a refusal it was asked for, which is
+  // why `loadConfig` passes the raw capture block to `capturePosture` separately
+  // instead of letting a rejected status smuggle its settings out.
+  const invalid = (diagnostic: string): ModelStatus =>
+    Object.freeze({
+      state: "invalid",
+      mode,
+      profile: config.profile,
+      diagnostic,
+    });
   if (mode === "enforce") {
-    const invalid = (diagnostic: string): ModelStatus =>
-      Object.freeze({
-        state: "invalid",
-        mode,
-        profile: config.profile,
-        diagnostic,
-      });
     if (value.enforceAcknowledgement !== ENFORCE_ACKNOWLEDGEMENT)
       return invalid(
         `model mode "enforce" is not active: set model.enforceAcknowledgement to exactly "${ENFORCE_ACKNOWLEDGEMENT}" to grant the model authority, or use mode "shadow". The model is off and every call still needs an exact whitelist or a human.`,
@@ -326,27 +346,80 @@ function resolveModel(value: unknown): ModelStatus {
     });
   }
   if (!profile)
-    return Object.freeze({
-      state: "invalid",
-      mode,
-      profile: config.profile,
-      diagnostic:
-        "unknown model profile; the model is off. Use one of the documented profile IDs.",
-    });
+    return invalid(
+      "unknown model profile; the model is off. Use one of the documented profile IDs.",
+    );
   if (profile.model !== config.endpoint.model)
-    return Object.freeze({
-      state: "invalid",
-      mode,
-      profile: config.profile,
-      diagnostic:
-        "model.endpoint.model does not match the profile's pinned model identity; the model is off.",
-    });
+    return invalid(
+      "model.endpoint.model does not match the profile's pinned model identity; the model is off.",
+    );
   return Object.freeze({
     state: "ready",
     mode,
     profile: config.profile,
     config,
   });
+}
+
+/**
+ * Retention bounds for capture. Shape is schema-checked already; missing values
+ * take the defaults rather than inheriting another model block's numbers.
+ */
+function resolveCaptureConfig(value: unknown): ModelCaptureConfig {
+  const block = record(value) ? value : {};
+  return Object.freeze({
+    enabled: block.enabled === true,
+    maxBundleBytes:
+      typeof block.maxBundleBytes === "number"
+        ? block.maxBundleBytes
+        : CAPTURE_DEFAULTS.maxBundleBytes,
+    maxFileBytes:
+      typeof block.maxFileBytes === "number"
+        ? block.maxFileBytes
+        : CAPTURE_DEFAULTS.maxFileBytes,
+    maxTotalBytes:
+      typeof block.maxTotalBytes === "number"
+        ? block.maxTotalBytes
+        : CAPTURE_DEFAULTS.maxTotalBytes,
+    maxFiles:
+      typeof block.maxFiles === "number"
+        ? block.maxFiles
+        : CAPTURE_DEFAULTS.maxFiles,
+  });
+}
+
+/**
+ * Whether capture actually runs, and why not. Evidence is useless if it is
+ * collected against a posture nobody configured, and misleading if an operator
+ * switched it on and nothing is written: both cases are reported.
+ */
+function capturePosture(
+  model: ModelStatus,
+  requested: ModelCaptureConfig | undefined,
+  recordsEnabled: boolean,
+): CapturePosture {
+  // `requested` is the capture block as the operator wrote it, independent of
+  // whether the model around it was accepted. Defaulting it here would make a
+  // refused model indistinguishable from capture never having been asked for, and
+  // the "enabled but nothing is written" branch below would be unreachable — which
+  // is precisely the case an operator most needs told about.
+  const capture = requested;
+  if (capture === undefined || !capture.enabled) return CAPTURE_OFF;
+  if (model.state !== "ready")
+    return Object.freeze({
+      enabled: false,
+      retention: capture,
+      diagnostic:
+        "model.capture.enabled is set, but the model is off, so no evidence will be captured.",
+    });
+  if (!recordsEnabled)
+    return Object.freeze({
+      enabled: false,
+      retention: capture,
+      diagnostic:
+        "model.capture.enabled needs records to be enabled, so no evidence will be captured. A bundle is evidence for one recorded decision; capturing without the record would leave evidence with nothing to replay against.",
+    });
+  return Object.freeze({ enabled: true, retention: capture });
 }
 
 function freezeConfig(config: PolicyConfig): PolicyConfig {
@@ -377,6 +450,7 @@ export function loadConfig(agentDir: string): LoadedConfig {
       status,
       revision: revision(status, ""),
       model: MODEL_OFF,
+      capture: CAPTURE_OFF,
       ...(missing
         ? {}
         : {
@@ -387,7 +461,7 @@ export function loadConfig(agentDir: string): LoadedConfig {
   }
   try {
     const value: unknown = JSON.parse(contents);
-    if (!conforms(value, configSchema)) throw new Error("schema");
+    const issues = schemaIssues(value, configSchema as Schema);
     // Validated above. This assertion does not coerce or discard any field.
     const config = value as PolicyConfig;
     const ids = new Set<string>();
@@ -395,11 +469,18 @@ export function loadConfig(agentDir: string): LoadedConfig {
       if (ids.has(rule.id)) throw new Error("duplicate rule ID");
       ids.add(rule.id);
     }
+    if (issues.length > 0) throw new Error("schema");
+    const model = resolveModel(config.model);
     return Object.freeze({
       config: freezeConfig(config),
       status: "valid",
       revision: revision("valid", contents),
-      model: resolveModel(config.model),
+      model,
+      capture: capturePosture(
+        model,
+        config.model?.capture,
+        config.records !== false,
+      ),
     });
   } catch {
     return Object.freeze({
@@ -407,6 +488,7 @@ export function loadConfig(agentDir: string): LoadedConfig {
       status: "invalid",
       revision: revision("invalid", contents),
       model: MODEL_OFF,
+      capture: CAPTURE_OFF,
       diagnostic:
         "Invalid global pi-permissions config: use version 1 exact rules with unique IDs; automatic approval is disabled.",
     });

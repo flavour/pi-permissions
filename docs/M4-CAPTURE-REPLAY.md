@@ -1,0 +1,259 @@
+# M4a/M4b — Durable evidence capture, and offline replay
+
+Implemented 2026-11-17. Scope: **M4a** (capture + privacy contract) and **M4b**
+(explain + offline re-score). M4c–M4e are not implemented; see
+[What is not here](#what-is-not-here).
+
+Two rules drove every decision in this milestone:
+
+1. **Capture is raw, and it is on disk.** Secrets are masked on the way *out* to
+   the endpoint. Nothing masks the way *in* to storage. A bundle therefore
+   contains credentials the endpoint never saw, and the only reason that is
+   acceptable is that the bundle is `0600` inside a `0700` directory, opt-in, and
+   never exported automatically.
+2. **Replay recomputes, it does not recall.** A replay that prints what the record
+   already says proves nothing. The re-score takes the *recorded readings* and the
+   *recorded band* and runs the real aggregation function again, then reports
+   whether the two agree.
+
+---
+
+## What is written, and why each field is there
+
+`src/capture.ts` writes one JSON object per line into
+`<agentDir>/pi-permissions/pi-permissions-capture-000001.jsonl`, rotating to a new
+segment when the current file would pass `maxFileBytes`.
+
+| Section | Contents | Why it is needed to replay |
+| --- | --- | --- |
+| `identity` | request/session/turn/tool-call ids | Attribution. Without all four, a bundle cannot be tied back to one review prompt. |
+| `decision` | policy reason, effective kind+source+reason, mode, granted authority, claimed authority, claimed mode | What the gate actually resolved to, and whether the model's claim was honoured. |
+| `configuration` | profile id, profile **identity** (content hash), question-text version, state kind, aggregation, thresholds, model, token ceiling | The contract the readings were scored under. A profile id alone drifts; the identity is the only thing that pins text+band+state+model together. |
+| `context` | tool, command, cwd, branch, raw user message, intent provenance, facts, whether they were verified | What the model was shown, and whether the facts about the environment were checked or assumed. |
+| `outbound` | **exact serialized request bytes**, byte count, `notSent`, masked shapes, url, question text as sent, omissions | The bytes the endpoint received. Without them a live replay is a reconstruction, not a replay. |
+| `response` | kind, reason code, readings/choices, usage, latency, served model, dedup sharing | The endpoint's answer, validated or not. |
+
+`capturedAt` is wall-clock at write time. Timestamps are for ordering, not
+correctness — a bundle whose clock was wrong is still replayable.
+
+### Masked vs raw, stated as the asymmetry it is
+
+`maskSecrets()` runs on the outbound state. The bundle records
+`context.command` **raw** and `outbound.maskedShapes` as the list of what was
+masked on the way out. So a bundle can contain a PEM private key that the endpoint
+never received.
+
+This is deliberate and it is the sharpest edge in the milestone:
+
+- **Raw capture is the only way replay can be faithful.** Masking before storage
+  would make "what did we actually send?" unanswerable, which is the question M4b
+  exists to ask.
+- **`outbound.payloadJson` is the masked bytes.** It is what crossed the wire,
+  stored verbatim so a live replay sends identical bytes. So the *transport*
+  artifact is already secret-free; the *context* section is not.
+- **Authorization headers are excluded from `outbound` entirely** — not masked, not
+  recorded. A bearer token in a bundle would be a second copy of a credential that
+  only ever needed to exist in configuration.
+- **Nothing is ever exported automatically.** There is no export path for bundles at
+  all: `readCaptures()` returns them to a local reader, and the CLI prints to stdout
+  and writes nothing.
+
+An operator who wants the raw bundle off the machine must decide that, in the
+clear, having read what it contains.
+
+### Capture stays explainable when the model is refused
+
+Capture settings were read off `model.config`, which an **invalid** model status
+deliberately does not carry — a rejected block must stay unreadable downstream so
+nothing can act on settings that were refused. That made `capturePosture` see no
+capture block at all, so `model.capture.enabled: true` with an unrecognised profile,
+a mismatched endpoint model, or unacknowledged `enforce` was reported exactly like
+capture never having been requested. The operator's only signal was a status line
+that said OFF, with no reason, and the loss surfaces during an incident.
+
+`loadConfig` now passes the raw capture block to `capturePosture` independently of the
+model status, so:
+
+- capture still does not run on a rejected block, and the status still carries no
+  `config` for anything downstream to read;
+- the request for evidence is answered with a reason:
+  `model.capture.enabled is set, but the model is off, so no evidence will be captured.`
+
+The same posture already distinguished `records: false`, which stays separate because
+its remedy is different: enable records, not fix the model.
+
+### Storage discipline
+
+Appending a bundle is the one write path that could silently escape the private
+directory, and it needed fixing rather than assuming:
+
+- `mode` on `appendFileSync` applies **only when the file is created**. A segment
+  that already exists keeps whatever mode it had, so a 0644 segment stayed 0644 and
+  handed unredacted commands and user intent to anyone who could read the file.
+- `appendFileSync` opens without `O_NOFOLLOW`, so a symlink planted at the segment
+  path **followed it** and wrote raw evidence outside the private directory. Checking
+  that the *directory* is not a symlink does not help; the destination itself has to
+  be opened without following links.
+
+Both are verified by tests, and both were confirmed against the unpatched behaviour
+first: the symlink test saw `INJECTED` land in the victim file, and a chmod-0644
+segment stayed `0644` after an append that requested `0o600`. `appendSegment()` now
+opens `O_CREAT | O_APPEND | O_WRONLY | O_NOFOLLOW`, rejects a non-file descriptor, and
+`fchmodSync`s the descriptor to `0600` on **every** write — the mode is asserted on a
+descriptor nobody can swap after the check.
+
+- Directory `0700`, files `0600`. A non-directory at the capture path is reported,
+  not deleted. A symlink is refused rather than followed.
+- Capture lives in the **agent directory, never the checkout**, because bundles hold
+  raw commands and a checkout gets committed.
+- `enabled` defaults to `false`. Turning evidence on is an explicit operator
+  decision, and the status line says what the current posture is.
+- Retention is **bounded refusal, not silent pruning**. Over `maxTotalBytes`, or
+  needing file `maxFiles + 1`, the write is refused with a message naming the
+  numbers and "Nothing was written and nothing was pruned". Deleting recorded
+  evidence to make room is an operator decision, and the only way it happens is if
+  an operator removes the files.
+- `maxBundleBytes` (default 32 KiB) is checked against the **exact serialized
+  length** before writing. A bundle over the ceiling is refused with `ok: false` and
+  the byte count, and the omissions are written to the existing decision record so
+  the call leaves a trace either way. A capture failure never changes the decision:
+  the handler calls `capture()` and ignores the result.
+- `enabled: false` stops collecting and keeps what is already on disk. There is no
+  automatic age-based deletion: an operator who switches posture mid-incident should
+  not lose the evidence they already have, and erasing it is not something a config
+  change should do by itself.
+
+## What is recoverable, and what is not
+
+Historical M3 decision records (`records.ts`) predate capture. They contain the
+request, the policy assessment, the effective decision, the model assessment, the
+config revision and the profile identity. They do **not** contain:
+
+| Missing | Consequence |
+| --- | --- |
+| exact outbound bytes | Cannot reproduce what was sent. A live replay is impossible; only a fresh request can be built, which is a different artifact. |
+| exact question text as sent | Detectable drift only via `questionsTextVersion`, not field-by-field. |
+| masked shapes, omissions | Cannot say what was withheld from the model. |
+| endpoint url, usage, latency | Cannot audit transport cost or which endpoint answered. |
+| raw user message, intent provenance | Cannot reconstruct intent. Reported as absent, never inferred. |
+| `execution` outcome | Never observed by this package in any version. Always reported `not_observed`. |
+
+Records without a bundle are therefore **inspectable and non-replayable**.
+`planLiveReplay` refuses them with a reason naming the missing evidence, and
+`explainTarget` prints "no capture bundle … only the decision record is available".
+Reconstructing any missing field from a guess would turn a gap into a lie.
+
+Compatibility: M3 records keep their format and location. Capture is an additional
+stream, joined to records by `requestId` + `toolCallId`. Label exports
+(`export-labels.ts`) read bundles, not records, so labels and evidence share one
+source of truth.
+
+## M4b: explain, re-score, and the one path that touches the network
+
+`scripts/replay.ts` and `src/replay.ts`. Read-only. **No bash is executed and no
+network call happens on the default path.**
+
+Selection is exact. `--request <id>` finds a bundle or record carrying that id and
+says "no recorded decision with request id …" otherwise. There is no nearest-match
+fallback: a typo'd id must produce "no such decision", not an explanation of a
+different command. `--latest` takes the newest *record*, not the newest segment.
+
+Offline replay makes **no network call**, which is verified rather than assumed: with
+`globalThis.fetch` instrumented to count calls, `findReplayTargets`, `explainTarget`,
+`rescoreOffline` and an unacknowledged `planLiveReplay` over a real capture bundle
+issue **zero** fetches.
+
+Three things are printed and never merged into one verdict:
+
+```
+deterministic policy: defer, policy (review_required) — …
+model proposal: allow under shadow/none — …
+effective decision: allow from human, review_approved — …
+execution outcome: not observed (this package never observes whether a shell ran)
+```
+
+The model's *proposal* and the authority it was actually *granted* are on the same
+line as each other and different from the effective decision, because "the model
+said allow" and "the model was allowed to allow" are the pair an operator needs to
+compare. A record whose model claim was not honoured prints both, and they differ.
+
+### Offline re-score
+
+`rescoreOffline()` reads the recorded readings and the recorded band and calls the
+production `aggregate()` function. It returns `{reproducible:false, reason}` when:
+
+- no readings were taken (a transport failure, or a payload over budget),
+- no aggregation was attributed to the call,
+- the recorded band is missing.
+
+It does **not** look up the current registry to fill a gap. Borrowing today's
+thresholds would report a verdict for a computation nobody ran.
+
+When it can re-score, it reports `diverged: true` if the recomputed outcome differs
+from the recorded one. A re-score that agreed by construction would be worthless —
+the point is checking whether the rule still says what the decision said.
+
+### Live replay is a separate, refused-by-default path
+
+`planLiveReplay()` returns the recorded url and `outbound.payloadJson` to resend
+**verbatim**; the CLI performs the fetch. It requires `{acknowledgeLive: true}` — a
+`LiveReplayAck` branded type, so a plain boolean cannot reach it and the only way to
+build one is `acknowledgeLiveReplay()`. Without it: refused, with a reason naming
+`--acknowledge-live`. A bundle with `notSent: true`, or with an empty url, is refused
+even *with* acknowledgement — there is nothing to resend.
+
+Why the acknowledgement exists: a profile whose false-allow rate is unknown is being
+asked again, for real, about a command the operator only wanted to understand. The
+endpoint's answer to a live replay is a new reading, and the CLI prints that sentence
+next to it so it cannot be mistaken for evidence about the recorded decision.
+
+### Untrusted text
+
+Command, response and explanation text come from disk and from a model.
+`explainTarget()` prints command, cwd, intent, facts, payload bytes and every
+assessment/model explanation through `visible()` (the same helper the approval prompt
+uses), so a recorded terminal-escape sequence cannot retarget the terminal that is
+showing the explanation. Nothing is passed through a shell.
+
+## What is not here
+
+- **M4c scenario variants.** No `--variant`, no live-run harness. The CLI's `--live`
+  is a single resend of one recorded request, not a repeatable experiment runner.
+- **M4d corpus intake.** No dataset is built from bundles yet. Bundles are raw, so
+  intake has to decide masking and rights before anything becomes a corpus; that is
+  M4d's decision, not a default here.
+- **Age-based deletion.** Retention refuses rather than deletes; see above.
+- **M4e reports.** None.
+- **Server/build metadata.** `response.servedModel` is recorded, and that is the
+  endpoint's own claim. A model name is not a reproducible server build; nothing
+  here can pin the build that answered. Bundles do not pretend otherwise.
+- **Retention pruning for bundles.** Rotation exists (segment per `maxFileBytes`);
+  age-based deletion does not. Deleting evidence needs an explicit operator action.
+
+## Verification
+
+```
+bun test src/capture.test.ts src/replay.test.ts   # 39 tests (23 capture, 16 replay)
+bun test                                          # 464 pass, 0 fail
+bun tsc                                           # clean
+```
+
+The capture tests assert: directory `0700`/file `0600`; symlink refusal; a
+non-directory reported and left alone; the exact-byte ceiling refuses without
+writing; rotation across segments; malformed and out-of-band lines reported with
+segment and line number rather than skipped; `enabled: false` writes nothing; the
+directory ceiling and file ceiling refuse without writing or pruning; a segment
+created 0644 is tightened to 0600 on the next write; a symlink planted at the segment
+path is refused and the file it pointed at is left untouched; and secrets masked on
+the way out still appear raw in the recorded context, which is the asymmetry the
+privacy contract depends on being read.
+
+The replay tests assert: exact id selection with no fallback; `--latest` picks the
+newest record; a bundle whose record was pruned is still explainable and labelled
+"from capture"; the re-score reproduces an allow and flags a divergence; the
+re-score declines on no readings and on a missing band; live replay refused without
+acknowledgement and refused on `notSent`; a rebuilt assessment keeps *absent*
+readings absent rather than flattening them to an empty map.
+
+No test contacts a network. The live path is exercised only through its refusal and
+its plan, never through a fetch.

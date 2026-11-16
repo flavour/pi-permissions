@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  CAPTURE_OFF,
   EMPTY_CONFIG,
   type LoadedConfig,
   MODEL_OFF,
@@ -27,7 +28,13 @@ function loaded(
   config: PolicyConfig = EMPTY_CONFIG,
   status: LoadedConfig["status"] = "valid",
 ): LoadedConfig {
-  return { config, status, revision: "test-revision", model: MODEL_OFF };
+  return {
+    config,
+    status,
+    revision: "test-revision",
+    model: MODEL_OFF,
+    capture: CAPTURE_OFF,
+  };
 }
 function whitelist(exact: string, cwd?: string): LoadedConfig {
   return loaded({

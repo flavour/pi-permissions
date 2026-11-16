@@ -60,8 +60,11 @@ test("sends exactly model, state and questions, and reads back verified identity
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: { value: { command: "pwd" }, context: {} },
-    questions: minrule.questions,
+    payload: {
+      model: minrule.model,
+      state: { value: { command: "pwd" }, context: {} },
+      questions: minrule.questions,
+    },
     timeoutMs: 1000,
   });
   expect(result.model).toBe("LiquidAI/d1-2B-GGUF:Q8_0");
@@ -86,8 +89,7 @@ test("the profile's aggregation metadata never reaches the endpoint", async () =
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
   });
   const sent = JSON.stringify(server.requests[0]);
@@ -104,8 +106,7 @@ test("a served identity that is not the profile's model is rejected, not substit
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
   }).catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(EndpointError);
@@ -120,8 +121,7 @@ test("a response with no identity at all cannot be verified", async () => {
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
   }).catch((cause: unknown) => cause);
   expect((error as EndpointError).kind).toBe("identity");
@@ -136,8 +136,7 @@ test("out-of-range readings fail instead of being clamped", async () => {
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
   }).catch((cause: unknown) => cause);
   expect((error as EndpointError).kind).toBe("range");
@@ -191,8 +190,11 @@ test("missing, extra, wrong-typed and non-object answers all defer", async () =>
       baseUrl: server.url,
       path: minrule.endpointPath,
       profile: minrule,
-      state: {},
-      questions: minrule.questions,
+      payload: {
+        model: minrule.model,
+        state: {},
+        questions: minrule.questions,
+      },
       timeoutMs: 1000,
     }).catch((cause: unknown) => cause);
     expect((error as EndpointError).kind).toBe("parse");
@@ -218,8 +220,11 @@ test("malformed JSON, HTTP errors and disconnects are typed failures", async () 
       baseUrl: server.url,
       path: minrule.endpointPath,
       profile: minrule,
-      state: {},
-      questions: minrule.questions,
+      payload: {
+        model: minrule.model,
+        state: {},
+        questions: minrule.questions,
+      },
       timeoutMs: 1000,
     }).catch((cause: unknown) => cause);
     expect((error as EndpointError).kind).toBe(kind as EndpointFailureKind);
@@ -233,8 +238,7 @@ test("a stalled endpoint hits its own deadline rather than hanging the caller", 
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 60,
   }).catch((cause: unknown) => cause);
   expect((error as EndpointError).kind).toBe("timeout");
@@ -251,8 +255,7 @@ test("a refused connection is unreachable, and the detail carries no body", asyn
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
   }).catch((cause: unknown) => cause);
   expect((error as EndpointError).kind).toBe("http");
@@ -270,8 +273,11 @@ test("choice answers are validated against the declared labels and sum to one", 
     baseUrl: good.url,
     path: choice.endpointPath,
     profile: choice,
-    state: "tool: bash\n",
-    questions: choice.questions,
+    payload: {
+      model: choice.model,
+      state: "tool: bash\n",
+      questions: choice.questions,
+    },
     timeoutMs: 1000,
   });
   expect(result.choices.decision).toBe("safe");
@@ -292,8 +298,7 @@ test("choice answers are validated against the declared labels and sum to one", 
       baseUrl: server.url,
       path: choice.endpointPath,
       profile: choice,
-      state: "",
-      questions: choice.questions,
+      payload: { model: choice.model, state: "", questions: choice.questions },
       timeoutMs: 1000,
     }).catch((cause: unknown) => cause);
     expect(["parse", "range"]).toContain((error as EndpointError).kind);
@@ -307,8 +312,7 @@ test("a transport that throws a plain error is not invented into an endpoint rea
     baseUrl: "http://127.0.0.1:1",
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
     transport: async () => {
       throw new Error("socket exploded");
@@ -324,8 +328,7 @@ test("caller cancellation is its own failure kind, never a timeout or a parse", 
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 10_000,
     signal: controller.signal,
   });
@@ -339,8 +342,7 @@ test("a transport that ignores cancellation cannot deliver to an aborted caller"
     baseUrl: "http://127.0.0.1:1",
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 10_000,
     signal: AbortSignal.abort(),
     transport: async () =>
@@ -364,8 +366,7 @@ test("latency is measured by the supplied clock, not by wall-clock guessing", as
     baseUrl: server.url,
     path: minrule.endpointPath,
     profile: minrule,
-    state: {},
-    questions: minrule.questions,
+    payload: { model: minrule.model, state: {}, questions: minrule.questions },
     timeoutMs: 1000,
     now: () => {
       clock += 137;

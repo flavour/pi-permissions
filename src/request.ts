@@ -1,5 +1,9 @@
 import type { BreakerSnapshot } from "./decisions/breaker.js";
 import type { LimiterSnapshot } from "./decisions/limiter.js";
+import type {
+  ModelContextSnapshot,
+  ProposalOutbound,
+} from "./decisions/propose.js";
 
 export interface BashRequest {
   readonly requestId: string;
@@ -65,6 +69,24 @@ export interface ModelAssessment {
   readonly queue?: LimiterSnapshot;
   /** Shared with a concurrent identical model computation (never approval). */
   readonly shared?: boolean;
+  /**
+   * The outbound request this attempt produced, and whether it reached the
+   * transport.
+   *
+   * Present only when a payload was built. Evidence capture reads it to say what
+   * the endpoint was shown: bytes recorded at the moment of the attempt, not
+   * re-derived afterwards, and `notSent` distinguishes "refused locally" from
+   * "sent and unhelpful".
+   */
+  readonly outbound?: ProposalOutbound;
+  /**
+   * What the outbound text was built from, unmasked.
+   *
+   * `userMessage` and `facts` are the values the payload was assembled from, and
+   * `factsVerified` says whether the sent prefix really matched. A capture needs
+   * them to reproduce the build; nothing else reads raw intent out of here.
+   */
+  readonly modelContext?: ModelContextSnapshot;
 }
 
 export function snapshot(request: BashRequest): BashRequest {

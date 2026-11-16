@@ -33,6 +33,13 @@
       "breakerCooldownMs": 60000,
       "dedupe": false
     },
+    "capture": {
+      "enabled": false,
+      "maxBundleBytes": 65536,
+      "maxFileBytes": 8388608,
+      "maxTotalBytes": 67108864,
+      "maxFiles": 8
+    },
     "enforceAcknowledgement": "I understand this profile is provisional and its allows may be wrong"
   }
 }

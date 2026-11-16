@@ -14,6 +14,39 @@ import {
 import { dirname, join } from "node:path";
 import type { DecisionRecord } from "./handler.js";
 
+/**
+ * What a record never carries.
+ *
+ * `outbound` holds the payload as sent and `modelContext` holds raw operator
+ * intent, both of which belong to the private capture store the operator opts in
+ * to. A record is the display-safe account of a decision — the sentences shown in
+ * the prompt plus who decided — so these keys are dropped here rather than
+ * filtered by whatever later reads the file.
+ */
+const RECORD_KEYS_DROPPED_FROM_MODEL = ["outbound", "modelContext"] as const;
+
+function projection(record: DecisionRecord): string {
+  // A record with no model keeps no `model` key at all. Writing `model: {}` would
+  // make "the model was never consulted" indistinguishable from "the model
+  // answered with an empty assessment", which is the one distinction a reader of
+  // the record file cannot afford to lose.
+  const projected =
+    record.model === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(record.model).filter(
+            ([key]) =>
+              !(RECORD_KEYS_DROPPED_FROM_MODEL as readonly string[]).includes(
+                key,
+              ),
+          ),
+        );
+  return `${JSON.stringify({
+    ...record,
+    ...(projected === undefined ? {} : { model: projected }),
+  })}\n`;
+}
+
 /** Local raw decisions only, never an assertion that the shell executed. Two bounded files. */
 export function writeRecord(agentDir: string, record: DecisionRecord): void {
   const dir = join(agentDir, "pi-permissions-records");
@@ -30,7 +63,7 @@ export function writeRecord(agentDir: string, record: DecisionRecord): void {
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0)
     throw new Error("Records directory must be private and not a symlink");
   const path = join(dir, "decisions.jsonl");
-  const bytes = `${JSON.stringify(record)}\n`;
+  const bytes = projection(record);
   if (Buffer.byteLength(bytes) > 1_048_576)
     throw new Error("Decision exceeds local record limit");
   let fd = openSync(

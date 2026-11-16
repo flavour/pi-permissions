@@ -28,6 +28,8 @@ export interface FixtureEndpoint {
 
 export async function startEndpoint(
   first: Behaviour | Behaviour[] = { kind: "json", body: {} },
+  /** Pass a port to pin the url; omit it to take any free loopback port. */
+  port?: number,
 ): Promise<FixtureEndpoint> {
   const requests: unknown[] = [];
   const bodies: string[] = [];
@@ -95,7 +97,7 @@ export async function startEndpoint(
         send();
       });
     });
-    (server as Server).listen(0, "127.0.0.1", () => resolve());
+    (server as Server).listen(port ?? 0, "127.0.0.1", () => resolve());
   });
 
   const instance = server as Server;

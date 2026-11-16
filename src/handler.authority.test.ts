@@ -14,7 +14,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ModelCaptureConfig } from "./config.js";
 import {
+  CAPTURE_OFF,
   EMPTY_CONFIG,
   type LoadedConfig,
   MODEL_OFF,
@@ -46,6 +48,15 @@ function request(
   });
 }
 
+/** Capture stays off: these tests assert decisions and prompts, not evidence. */
+const CAPTURE_DEFAULTS: ModelCaptureConfig = {
+  enabled: false,
+  maxBundleBytes: 65536,
+  maxFileBytes: 8388608,
+  maxTotalBytes: 67108864,
+  maxFiles: 8,
+};
+
 function loaded(
   config: Partial<PolicyConfig> = {},
   model: ModelStatus = MODEL_OFF,
@@ -55,6 +66,7 @@ function loaded(
     status: "valid",
     revision: "rev-test",
     model,
+    capture: CAPTURE_OFF,
   };
 }
 
@@ -71,6 +83,7 @@ const enforce: ModelStatus = {
       timeoutMs: 1000,
     },
     maxPayloadTokens: 1024,
+    capture: CAPTURE_DEFAULTS,
     operational: {
       concurrency: 1,
       maxQueue: 2,

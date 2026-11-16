@@ -19,6 +19,7 @@ import {
   deduplicationKey,
   type ModelAdapter,
 } from "./adapter.js";
+import type { ModelCaptureConfig } from "./config.js";
 import { type ModelStatus, OPERATIONAL_DEFAULTS } from "./config.js";
 import { CircuitBreaker } from "./decisions/breaker.js";
 import { InflightShare } from "./decisions/inflight.js";
@@ -37,6 +38,15 @@ function profileNamed(id: string) {
   if (!found) throw new Error(`Missing profile: ${id}`);
   return found;
 }
+
+/** Capture stays off: these tests assert decisions and prompts, not evidence. */
+const CAPTURE_DEFAULTS: ModelCaptureConfig = {
+  enabled: false,
+  maxBundleBytes: 65536,
+  maxFileBytes: 8388608,
+  maxTotalBytes: 67108864,
+  maxFiles: 8,
+};
 
 const profile = profileNamed("minrule-4q-conservative");
 
@@ -71,6 +81,7 @@ function posture(
       profile: profile.id,
       endpoint: { baseUrl, model: profile.model, timeoutMs: 1000 },
       maxPayloadTokens: 1024,
+      capture: CAPTURE_DEFAULTS,
       operational: OPERATIONAL_DEFAULTS,
     },
     ...overrides,
@@ -309,6 +320,7 @@ describe("model-only deduplication", () => {
               timeoutMs: 1000,
             },
             maxPayloadTokens: 1024,
+            capture: CAPTURE_DEFAULTS,
             operational: { ...OPERATIONAL_DEFAULTS, dedupe: false },
           },
         }),

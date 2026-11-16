@@ -82,6 +82,46 @@ Raw decisions go to `<agentDir>/pi-permissions-records/decisions.jsonl` (0700 di
 
 A record is a **decision**, never evidence that execution occurred: `execution: "not_observed"`. Blocked/cancelled decisions must not be labelled executed. Early unsupported-runtime/tool-provenance and exceptional gate failures return a tool denial but do not yet emit a full decision record.
 
+## Evidence capture and replay
+
+Opt-in, and **off by default**. Set `model.capture.enabled` to collect one bundle
+per model consultation in `<agentDir>/pi-permissions/pi-permissions-capture-000001.jsonl`
+(0700 directory, 0600 files, never the checkout). A bundle holds the exact request
+bytes the endpoint received, the endpoint's answer, the profile identity and
+thresholds it was scored under, and the raw command and user intent.
+
+**Bundles are raw and unredacted.** Secrets are masked on the way *out* to the
+endpoint and not on the way *in* to storage, so a bundle can contain a credential
+the endpoint never saw. That is the only way "what did we actually send?" stays
+answerable. Nothing exports or uploads a bundle automatically, and retention
+refuses when full rather than deleting recorded evidence to make room. See
+[`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md) for the full contract.
+
+`scripts/replay.ts` explains a recorded decision. It writes nothing and contacts
+nothing on its default path:
+
+```sh
+bun scripts/replay.ts                        # newest decision
+bun scripts/replay.ts --request <id>         # one decision, exactly (no fuzzy match)
+bun scripts/replay.ts --all                  # every decision on record
+bun scripts/replay.ts --request <id> --field outbound.payloadJson
+bun scripts/replay.ts --request <id> --live --acknowledge-live
+```
+
+It prints three things and never merges them: what you saw at the time, what the
+endpoint read, and what the recorded readings imply when re-scored offline against
+**the recorded band** using the real aggregation function. A re-score that disagrees
+with the recorded verdict is reported as a divergence, which is the point of running
+it. Records from before capture exist and are inspectable but **not replayable** —
+they lack the outbound bytes, so a replay of them would be a reconstruction.
+
+`--live` resends the recorded payload to the recorded endpoint and needs
+`--acknowledge-live` as well, because a profile whose false-allow rate is unknown is
+being asked again, for real, about a command you only wanted to understand. Its
+answer is a **new endpoint reading**, printed separately and never treated as
+evidence about the recorded decision. `--field` prints raw recorded values, so it
+can reveal secrets that were masked outbound.
+
 ## Boundary and limitations
 
 This is an application-level hook, **not a sandbox**. Covered built-in bash calls (including hook-mediated nested execution) must receive an effective rule or human allow. There is no special exemption for nested calls, and they do not establish human intent. Files, executables, aliases/functions, PATH, startup files, symlinks and backend/spawn hooks are not execution-bound. Tool metadata is not final-executor attestation. Supported use assumes the ordinary local Pi shell backend and trusted, non-mutating extension composition. A later hook can mutate an already-approved command; the extension cannot prevent that. Changes observed while awaiting review invalidate approval.
@@ -103,6 +143,7 @@ bun scripts/measure-enforcement.ts --guidance     # what each profile is for
 bun scripts/export-labels.ts          # label templates from your real decisions
 bun scripts/measure-enforcement.ts --labels <file>
 MODEL_BASE_URL=http://host:port bun run test:live   # opt-in endpoint contract check
+bun scripts/fixtures/serve.ts --port 7001   # stand-in endpoint, for replaying against
 ```
 
 ## Evaluating a profile

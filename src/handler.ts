@@ -1,4 +1,5 @@
 import { type Confirm, HumanReviewer } from "./ask.js";
+import { bundleOf, type CaptureBundle } from "./capture.js";
 import type { LoadedConfig } from "./config.js";
 import { evaluatePolicy } from "./policy.js";
 import {
@@ -68,10 +69,24 @@ export class Handler {
        * claims, and it can only ever be a terminal deny rather than an allow.
        */
       modelAuthority?: "none" | "selected_profile" | undefined;
+      /**
+       * Called with the evidence bundle for a decision that was recorded.
+       *
+       * The Handler builds the bundle and hands it over; it does not decide where
+       * evidence goes, whether capture is enabled, or what to do when a write is
+       * refused — all of that belongs to whoever supplied this callback. Capture
+       * grants no authority: its return value is ignored, and a refusal changes
+       * nothing about the decision.
+       */
+      capture?: (bundle: CaptureBundle) => void;
     },
   ): Promise<Assessment> {
     const policy = evaluatePolicy(request, config);
     let effective = policy;
+    // Authority the configuration actually granted this call. Recorded beside what
+    // the model claimed, because a consultant asserting `enforce` while the
+    // snapshot says `shadow` is a mismatch an operator needs to see afterwards.
+    let grantedAuthority: "none" | "selected_profile" = "none";
     let model: ModelAssessment | undefined;
     // Unsupported modes cannot inherit a rule/preset allow, and cannot pay a
     // model round trip for a call that will be blocked anyway.
@@ -94,6 +109,7 @@ export class Handler {
         model?.mode === "enforce"
           ? "selected_profile"
           : "none";
+      grantedAuthority = granted;
       if (model && granted === "selected_profile") {
         // Enforce mode. `policy.kind === "defer"` above is what preserves the
         // order that matters: a blacklist deny never reaches the model, and a
@@ -127,6 +143,33 @@ export class Handler {
     this.last = `${effective.kind} (${effective.reasonCode}${
       effective.ruleId ? ` rule ${effective.ruleId}` : ""
     })`;
+    // Whether evidence is collected is the posture's decision, and whether a record
+    // is kept is the caller's — the Handler does not couple them, so `records: false`
+    // still leaves the capture the operator asked for.
+    if (context.capture !== undefined)
+      // Built from the same objects the record was built from, so the two cannot
+      // drift apart. Capture is a copy of what happened, never a second opinion
+      // about what should happen: its return value is not read here.
+      context.capture(
+        bundleOf({
+          now: Date.now,
+          record: {
+            type: "decision",
+            timestamp: new Date().toISOString(),
+            request,
+            policy,
+            model,
+            effective,
+            configRevision: config.revision,
+            ...(model?.profileIdentity === undefined
+              ? {}
+              : { modelProfileIdentity: model.profileIdentity }),
+            execution: "not_observed",
+          },
+          posture: config.model,
+          grantedAuthority,
+        }),
+      );
     context.record({
       type: "decision",
       timestamp: new Date().toISOString(),

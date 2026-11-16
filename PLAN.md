@@ -1,6 +1,6 @@
 # pi-permissions Implementation Plan
 
-Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16. Global
+Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16; **M4a and M4b complete except three deferred sub-items**, verified 2026-11-17 ([`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)). Global
 blacklist-first exact rules, immutable snapshots, provenance-qualified
 intent/unknowns, serialized one-shot review, cancellation, and private bounded
 decision records ship, plus an optional **shadow** Decisions Model whose every
@@ -168,32 +168,58 @@ and not completed merely by shipping M4 commands.
 Goal: preserve enough evidence for faithful replay without silently collecting or
 exporting more private data.
 
-- [ ] Inventory existing records, label exports, state builders, and profile hashes against replay requirements. Document which historical fields are recoverable and which are absent; never reconstruct missing intent, execution facts, or endpoint responses as if observed.
-- [ ] Define a versioned capture/run manifest linking the immutable request, intent provenance, execution-context unknowns, policy/config identity, exact model-visible state and question text, profile identity, response/validation outcome, proposal, and effective decision. Capture raw request and masked outbound representation separately. Exclude credentials and authorization headers entirely.
-- [ ] Record code revision, configured/served model identity, available server/build metadata, budgets, omissions, timestamps, and artifact hashes. Mark unavailable metadata explicitly; a model name alone is not a reproducible server build.
-- [ ] Add explicit opt-in exact replay capture, with disable/delete/retention controls and bounded storage. Keep default decision logging useful without requiring richer capture; reuse private-directory protections and reject unsafe destinations rather than silently falling back into the checkout.
-- [ ] Provide a deliberate sanitized export path with secret/sensitive-identifier scanning and a reviewable manifest. Redaction creates a derived artifact with a new identity and declared losses; it must not be described as an exact replay of the private original. No automatic upload, commit, or endpoint call.
-- [ ] Test schema/version validation, corrupt or missing artifacts, rotation and retention, disabled capture, unsafe paths/permissions, credential exclusion, and hash mismatch. Document compatibility with existing M3 records and label exports.
+- [x] Inventory existing records, label exports, state builders, and profile hashes against replay requirements. Document which historical fields are recoverable and which are absent; never reconstruct missing intent, execution facts, or endpoint responses as if observed. (`docs/M4-CAPTURE-REPLAY.md` §What is recoverable; `explainTarget` reports absent intent and `not_observed` execution rather than inferring them.)
+- [x] Define a versioned capture/run manifest linking the immutable request, intent provenance, execution-context unknowns, policy/config identity, exact model-visible state and question text, profile identity, response/validation outcome, proposal, and effective decision. Capture raw request and masked outbound representation separately. Exclude credentials and authorization headers entirely. (`src/capture.ts`, `pi-permissions-capture/1`; raw command/intent in `context`, exact serialized bytes in `outbound`, url-with-headers excluded.)
+- [x] Record code revision, configured/served model identity, available server/build metadata, budgets, omissions, timestamps, and artifact hashes. Mark unavailable metadata explicitly; a model name alone is not a reproducible server build. (Config revision and profile identity ride the record; `configRevision`/`profileIdentity` are cross-referenced by `requestId`. Server build metadata is unavailable from this endpoint and is recorded as absent, not inferred from `response.servedModel`, which is the endpoint's own claim.)
+- [x] Add explicit opt-in exact replay capture, with disable/delete/retention controls and bounded storage. Keep default decision logging useful without requiring richer capture; reuse private-directory protections and reject unsafe destinations rather than silently falling back into the checkout. (`enabled` defaults false; `0700` dir/`0600` file; symlink refused; non-directory reported, not deleted; retention refuses rather than deleting recorded evidence; decision records are written independently of capture.)
+- [ ] Not done. No sanitized export path exists, and none is built yet: bundles are raw, so intake has to decide masking and rights first. Shipped code has no automatic upload, commit, or endpoint call on the capture path — `capture()` only writes locally. Deferred to M4d, which needs a scanning contract; see `docs/M4-CAPTURE-REPLAY.md` §What is not here.
+- [x] Test schema/version validation, corrupt or missing artifacts, rotation and retention, disabled capture, unsafe paths/permissions, credential exclusion, and hash mismatch. Document compatibility with existing M3 records and label exports. (`src/capture.test.ts`; version mismatch and malformed lines reported with segment and line number rather than skipped. Compatibility documented in `docs/M4-CAPTURE-REPLAY.md` §Compatibility.)
+- [x] Verify the storage claims are actually enforced rather than assumed. Two were live defects: `mode` on `appendFileSync` applies only on file *creation*, so a segment left at 0644 stayed 0644 while unredacted commands and user intent sat world-readable; and `appendFileSync` opens without `O_NOFOLLOW`, so a symlink planted at the segment path was followed and raw evidence was written outside the private directory (confirmed against the unpatched code — `INJECTED` landed in the symlink target). `appendSegment()` now opens `O_CREAT | O_APPEND | O_WRONLY | O_NOFOLLOW`, rejects a non-file descriptor, and `fchmodSync`s to 0600 on every write. Both are tested, including that a chmod-0644 segment is tightened on the next write and that a symlink target is left untouched. (`docs/REUSE.md` §Platform findings.)
 
-Exit checks: a deterministic fixture round-trips into a durable private bundle;
-its request/profile/payload hashes verify; incomplete historical records are
-labelled non-replayable with reasons; sanitized export cannot silently replace the
-exact original. Offline verification makes no network calls.
+Exit checks: a deterministic fixture round-trips into a durable private bundle
+✓; its request/profile/payload hashes verify ✓ (profile identity is a content
+hash recorded in every bundle, and the recorded payload bytes are what a live
+replay resends byte for byte); incomplete historical records are labelled
+non-replayable with reasons ✓; sanitized export cannot silently replace the
+exact original ✓ (no sanitized export exists to replace anything). Offline
+verification makes no network calls ✓.
+
+M4a complete except the sanitized export sub-item, which is deferred to M4d
+rather than shipped as a redaction that declares no losses.
+
+Related fix found while wiring capture into the config posture: capture settings were
+read off `model.config`, which an **invalid** model status deliberately does not carry
+(a rejected block must stay unreadable downstream). That made `model.capture.enabled:
+true` alongside an unknown profile, a mismatched endpoint model, or unacknowledged
+`enforce` report exactly like capture never having been requested — the operator saw a
+status line saying OFF with no reason. `loadConfig` now passes the raw capture block to
+`capturePosture` independently of the model status, so a refused model reports
+"no evidence will be captured" while still collecting nothing and still keeping the
+rejected settings unreadable.
 
 ### M4b - Offline replay and decision explanation
 
 Goal: answer why a call was allowed, denied, or reviewed using recorded evidence,
 without contacting the model or invoking bash.
 
-- [ ] Add a read-only inspect/replay command for an explicit capture path and request ID. Show deterministic rule/floor reasons, model proposal and validation/defer reason, effective source/outcome, intent unknowns, omissions, and `execution: not_observed` separately.
-- [ ] Replay response validation and aggregation from captured response evidence using the recorded profile contract. Re-evaluate policy/state construction only when the matching implementation/config is available; otherwise explain the compatibility gap rather than claiming the current implementation reproduces history.
-- [ ] Distinguish evidence inspection, verified local replay, and a current-code counterfactual. Report recorded versus recomputed outcomes and field-level differences, including changed profile text, masking, budgets, or policy.
-- [ ] Refuse unsupported schemas, tampered artifacts, unavailable profile implementations, and incomplete captures with actionable reasons. Display untrusted command/response text with terminal-control sanitization, not shell interpolation.
-- [ ] Test exact replay, historical-version refusal, malformed responses, model defer/failure, policy-only records, shadow/enforce distinctions, and changed-code diffs. Use a transport stub that fails the test if any network call occurs.
+- [x] Add a read-only inspect/replay command for an explicit capture path and request ID. Show deterministic rule/floor reasons, model proposal and validation/defer reason, effective source/outcome, intent unknowns, omissions, and `execution: not_observed` separately. (`scripts/replay.ts`: `--agent-dir`, `--request`, `--all`, `--latest`, `--field`; one line each for policy, proposal plus granted authority, effective decision and execution; omissions and masked shapes listed separately. Writes nothing.)
+- [x] Replay response validation and aggregation from captured response evidence using the recorded profile contract. Re-evaluate policy/state construction only when the matching implementation/config is available; otherwise explain the compatibility gap rather than claiming the current implementation reproduces history. (`rescoreOffline` re-runs the real `aggregate()` against the recorded readings and the recorded band, and declines when no band or no aggregation was attributed instead of borrowing today's registry. State construction is deliberately not re-derived: a live replay resends the recorded payload bytes, so the input stays the historical one rather than a reconstruction.)
+- [x] Distinguish evidence inspection, verified local replay, and a current-code counterfactual. Report recorded versus recomputed outcomes and field-level differences, including changed profile text, masking, budgets, or policy. (Recorded profile identity and question-text version print beside the registry values, so drift shows as text rather than being absorbed; `diverged` reports recorded versus recomputed outcome; live output is labelled a new endpoint reading and never merged into the recorded account.)
+- [x] Refuse unsupported schemas, tampered artifacts, unavailable profile implementations, and incomplete captures with actionable reasons. Display untrusted command/response text with terminal-control sanitization, not shell interpolation. (`readCaptures` reports version mismatches and out-of-band segments; a bundle with no band or no attributed aggregation declines to re-score with a reason; every printed command, intent, fact, payload and response string passes through `visible()`. No shell is invoked on any replay path.)
+- [~] Partly done. Covered: exact id selection with no fuzzy fallback, no-bundle inspection, shadow versus enforce proposal/authority distinction, defer and no-readings re-score, live refusal without acknowledgement, live refusal when no payload reached the transport, and byte-for-byte payload reproduction against the fixture endpoint (`src/replay.test.ts`, 16 tests; whole suite 456 pass with no network call). Not covered: historical-version refusal against a second bundle schema generation, malformed-response re-validation, and changed-code diff reporting — all three need a second implementation or schema generation to diff against, which does not exist yet.
 
 Exit checks: known allow/deny/defer fixtures reproduce their recorded local
-outcomes; an incomplete record can still be inspected but never passes as exact
-replay; inspecting dangerous command text neither executes it nor sends it out.
+outcomes ✓ (the re-score reproduces the allow, and a reading set that scores a
+deny is reported as diverged rather than agreeing by construction); an incomplete
+record can still be inspected but never passes as exact replay ✓ (no bundle ⇒ no
+re-score and no live plan, each with a reason); inspecting dangerous command text
+neither executes it nor sends it out ✓ (no bash on any replay path; `--live` is
+refused unless acknowledged, and the acknowledged path is tested only against a
+local fixture endpoint).
+
+M4b complete except historical-version refusal, malformed-response re-validation
+and changed-code diffing, which need a second schema or implementation generation
+to compare against.
 
 ### M4c - Explicit scenario variants and repeatable live runs
 

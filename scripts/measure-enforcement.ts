@@ -27,7 +27,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import { aggregate } from "../src/decisions/aggregate.ts";
 import { aggregateChoice } from "../src/decisions/choice.ts";
 import { type EvalCase, SYNTHETIC_CASES } from "../src/decisions/corpus.ts";

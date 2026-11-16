@@ -15,8 +15,10 @@ import {
   startEndpoint,
 } from "../scripts/fixtures/endpoint.js";
 import { createShadowConsultant, toShadowAssessment } from "./adapter.js";
+import type { ModelCaptureConfig } from "./config.js";
 import { MODEL_OFF, type ModelStatus, OPERATIONAL_DEFAULTS } from "./config.js";
 import { getProfile } from "./decisions/profile.js";
+import type { ProposalOutbound } from "./decisions/propose.js";
 import { type BashRequest, snapshot } from "./request.js";
 
 const open: FixtureEndpoint[] = [];
@@ -36,6 +38,29 @@ function request(command: string): BashRequest {
     executionContext: { prefix: "", verified: true },
   });
 }
+
+/** Minimal outbound snapshot for hand-built proposals in these fixtures. */
+function fixtureOutbound(model: string): ProposalOutbound {
+  return {
+    url: `http://127.0.0.1:9/v1/systemone#${model}`,
+    payloadJson: "",
+    payloadBytes: 0,
+    attempted: false,
+    notSent: true,
+    maskedShapes: [],
+    maxPayloadTokens: 1024,
+    questionsJson: "",
+  };
+}
+
+/** Capture stays off: these tests assert decisions and prompts, not evidence. */
+const CAPTURE_DEFAULTS: ModelCaptureConfig = {
+  enabled: false,
+  maxBundleBytes: 65536,
+  maxFileBytes: 8388608,
+  maxTotalBytes: 67108864,
+  maxFiles: 8,
+};
 
 /** A consultant that should exist for this posture; absence is a test failure. */
 function active(
@@ -58,6 +83,7 @@ function ready(
       profile,
       endpoint: { baseUrl, model: "LiquidAI/d1-2B-GGUF:Q8_0", timeoutMs: 1000 },
       maxPayloadTokens: 1024,
+      capture: CAPTURE_DEFAULTS,
       operational: OPERATIONAL_DEFAULTS,
     },
   };
@@ -90,6 +116,7 @@ describe("shadow consultant construction", () => {
           timeoutMs: 1000,
         },
         maxPayloadTokens: 1024,
+        capture: CAPTURE_DEFAULTS,
         operational: OPERATIONAL_DEFAULTS,
       },
     };
@@ -243,6 +270,9 @@ describe("shadow proposals", () => {
       model: profile.model,
       latencyMs: 5,
       dropped: [],
+      facts: [],
+      factsVerified: false,
+      outbound: fixtureOutbound("noul-n1-4q-lora@commit"),
     });
     expect(assessment.authority).toBe("none");
     // `mode` is fixed to shadow by the adapter; there is no enforce branch here.

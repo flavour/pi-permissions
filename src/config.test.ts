@@ -179,3 +179,99 @@ describe("global policy configuration", () => {
     expect(loadConfig(agent).status).toBe("valid");
   });
 });
+
+describe("capture posture", () => {
+  const model = (over: Record<string, unknown> = {}) => ({
+    mode: "shadow",
+    profile: "minrule-4q-conservative",
+    maxPayloadTokens: 1024,
+    endpoint: {
+      baseUrl: "http://127.0.0.1:1",
+      model: "LiquidAI/d1-2B-GGUF:Q8_0",
+      timeoutMs: 1500,
+    },
+    capture: { enabled: true },
+    ...over,
+  });
+
+  it("is off by default and says nothing extra", () => {
+    const agent = directory();
+    const loaded = loadConfig(agent);
+    expect(loaded.capture.enabled).toBe(false);
+    // No diagnostic: capture was never asked for, so there is no unmet prerequisite
+    // to explain. The status line still reports OFF, so this silence is not silence
+    // about the posture itself.
+    expect(loaded.capture.diagnostic).toBeUndefined();
+  });
+
+  it("collects when enabled, and carries the profile identity to re-score against", () => {
+    const agent = directory();
+    put(agent, { ...empty, model: model() });
+    const loaded = loadConfig(agent);
+    expect(loaded.status).toBe("valid");
+    expect(loaded.capture.enabled).toBe(true);
+    // Capture follows a consultation that is actually ready. The profile identity a
+    // bundle records comes from that ready profile, so capture cannot run against a
+    // contract the config never resolved.
+    expect(loaded.model.state).toBe("ready");
+    expect(loaded.model.profile).toBe("minrule-4q-conservative");
+    expect(loaded.capture.diagnostic).toBeUndefined();
+  });
+
+  it("refuses evidence that would have no record to replay against", () => {
+    const agent = directory();
+    put(agent, { ...empty, records: false, model: model() });
+    const loaded = loadConfig(agent);
+    // A bundle is evidence *for* a recorded decision. Bundles with no record would
+    // be orphans nobody could replay, so the coupling is deliberate — and it has to
+    // be stated rather than discovered as an empty directory during an incident.
+    expect(loaded.status).toBe("valid");
+    expect(loaded.capture.enabled).toBe(false);
+    expect(loaded.capture.diagnostic).toContain("needs records to be enabled");
+  });
+
+  it("refuses capture when no consultation is ready, and says why", () => {
+    const agent = directory();
+    // An unrecognised profile means there is no band, question text or model
+    // identity to replay against. Collecting bundles then would gather evidence
+    // that cannot be re-scored, so the posture declines with a reason rather than
+    // silently recording readings nobody can interpret.
+    put(agent, { ...empty, model: model({ profile: "not-a-real-profile" }) });
+    const loaded = loadConfig(agent);
+    expect(loaded.model.state).toBe("invalid");
+    expect(loaded.capture.enabled).toBe(false);
+    expect(loaded.capture.diagnostic).toContain("no evidence will be captured");
+  });
+
+  it("refuses capture when the endpoint model is not the profile's pinned identity", () => {
+    const agent = directory();
+    // A bundle whose served model was never the profile's model could not be
+    // re-scored under that profile's band, so the mismatch has to stop both the
+    // consultation and the evidence collection.
+    put(agent, {
+      ...empty,
+      model: model({
+        endpoint: {
+          baseUrl: "http://127.0.0.1:1",
+          model: "some/other",
+          timeoutMs: 1500,
+        },
+      }),
+    });
+    const loaded = loadConfig(agent);
+    expect(loaded.model.state).toBe("invalid");
+    expect(loaded.capture.enabled).toBe(false);
+    expect(loaded.capture.diagnostic).toContain("no evidence will be captured");
+  });
+
+  it("reports an invalid config as no capture, without collecting anything", () => {
+    const agent = directory();
+    // Below the payload floor the model block is rejected outright. Capture must
+    // follow the rejection rather than run on defaults nobody configured.
+    put(agent, { ...empty, model: model({ maxPayloadTokens: 1 }) });
+    const loaded = loadConfig(agent);
+    expect(loaded.status).toBe("invalid");
+    expect(loaded.capture.enabled).toBe(false);
+    expect(loaded.capture.retention.enabled).toBe(false);
+  });
+});

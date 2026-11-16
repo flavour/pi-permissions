@@ -46,11 +46,19 @@ import {
   QueueError,
 } from "./limiter.js";
 import {
+  payloadBytes,
+  type StoredOutbound,
+  wirePayloadJson,
+} from "./outbound.js";
+import {
   type ChoiceThresholds,
+  canonical,
   type DecisionProfile,
+  getProfile,
   type MinruleThresholds,
   profileIdentity,
 } from "./profile.js";
+import type { MaskShape } from "./state.js";
 import { buildRequestPayload } from "./state.js";
 import {
   type AskOptions,
@@ -60,6 +68,65 @@ import {
   type Usage,
 } from "./systemone.js";
 
+export interface ProposalOutbound {
+  readonly url: string;
+  /** Serialized exactly as the transport received it. Empty when nothing was built. */
+  readonly payloadJson: string;
+  readonly payloadBytes: number;
+  /** True when the bytes were handed to the transport, whatever came back. */
+  readonly attempted: boolean;
+  /** True when the transport never received these bytes, so there is nothing to replay. */
+  readonly notSent: boolean;
+  /** Credential shapes the outbound text replaced. The raw context is unchanged. */
+  readonly maskedShapes: readonly MaskShape[];
+  /** Budget the request was built under. A different budget is a different computation. */
+  readonly maxPayloadTokens: number;
+  /**
+   * Question text as sent, serialized canonically.
+   *
+   * Kept verbatim so a replay can detect question drift instead of silently
+   * substituting whatever its profile carries now. Empty when nothing was built.
+   */
+  readonly questionsJson: string;
+}
+
+/**
+ * Everything a capture needs to attribute a reading, so a later comparison can
+ * say which computation produced it and refuse to reuse it under another one.
+ */
+export interface ProposalAttribution {
+  readonly profileId: string;
+  readonly profileIdentity: string;
+  readonly questionsTextVersion: string;
+  readonly stateKind: string;
+  readonly model: string;
+}
+
+/**
+ * What the outbound text was built from, unmasked.
+ *
+ * The payload holds masked text; this holds what Pi supplied, so a capture can
+ * show the difference between the two rather than hide it. `userMessage` and
+ * `intentSource` are raw operator intent, which is why capture is opt-in, private,
+ * and never exported by the label tool.
+ */
+export interface ModelContextSnapshot {
+  readonly toolName: string;
+  readonly command: string;
+  readonly cwd: string;
+  readonly branch: string | null;
+  /** Raw intent as the operator wrote it; null when it was never observed. */
+  readonly userMessage: string | null;
+  /** How the intent text is known, or null when there is no attribution to make. */
+  readonly intentSource: string | null;
+  /** Execution-context facts, in the order they were sent. */
+  readonly facts: readonly string[];
+  /** False when the sent prefix could not be verified as a real prefix. */
+  readonly factsVerified: boolean;
+  /** Credential shapes the outbound text replaced, so the masking is visible. */
+  readonly maskedShapes: readonly MaskShape[];
+}
+
 export interface ModelCallInput {
   readonly command: string;
   readonly cwd: string;
@@ -67,6 +134,12 @@ export interface ModelCallInput {
   readonly branch?: string | undefined;
   readonly userMessage?: string | undefined;
   readonly facts?: readonly string[] | undefined;
+  /**
+   * Whether the execution-context prefix Pi handed the judge was verified against
+   * the invocation. Reported on the proposal, so evidence can say whether the facts
+   * the endpoint was shown were verified or merely asserted.
+   */
+  readonly factsVerified?: boolean | undefined;
 }
 
 export interface ModelSettings {
@@ -128,6 +201,22 @@ export interface ModelProposal {
   readonly tokensEstimate?: number;
   /** Endpoint accounting, when the endpoint reported it. Never a budget. */
   readonly usage?: Usage;
+  /**
+   * The outbound request this attempt produced, and whether it reached the
+   * transport.
+   *
+   * Recorded per attempt, from the payload actually handed to the transport — not
+   * re-derived afterwards. `attempted` is false for every pre-transport exit (floor,
+   * budget, breaker, queue, cancellation before build), so a capture can tell "the
+   * model was never shown this" from "the model was shown this and said nothing
+   * useful". A response discarded after the send is `attempted: true`: the endpoint
+   * did read those bytes.
+   */
+  readonly outbound: ProposalOutbound;
+  /** Execution-context facts as shown to the endpoint, in the order sent. */
+  readonly facts: readonly string[];
+  /** False when the sent prefix could not be verified as a real prefix. */
+  readonly factsVerified: boolean;
   /** Operational state at the moment of the attempt, for diagnosis. */
   readonly breaker?: BreakerSnapshot;
   /** Queue occupancy at the moment of the attempt, for diagnosis. */
@@ -169,6 +258,9 @@ type ProposalFields = Pick<ModelProposal, "kind" | "reasonCode" | "reason"> &
       | "breaker"
       | "queue"
       | "shared"
+      | "outbound"
+      | "facts"
+      | "factsVerified"
     >
   >;
 
@@ -188,8 +280,49 @@ function frozen(
     model: profile.model,
     latencyMs: 0,
     dropped: [],
+    facts: [],
+    factsVerified: false,
+    // Nothing was built yet, so there is no request to attribute.
+    outbound: {
+      url: "",
+      payloadJson: "",
+      payloadBytes: 0,
+      attempted: false,
+      notSent: true,
+      maskedShapes: [],
+      maxPayloadTokens: settings.maxPayloadTokens,
+      // Nothing was built, so there is no question text that was sent.
+      questionsJson: "",
+    },
     ...fields,
   });
+}
+
+/**
+ * Turn a proposal's outbound snapshot into the stored form a replay reads.
+ *
+ * `questionsJson` is the profile's question text as it was when the attempt was
+ * made, serialized canonically. A replay compares it against the text its profile
+ * carries now; a difference is reported as incompatible rather than absorbed.
+ */
+export function storedOutboundOf(
+  proposal: ModelProposal,
+  url: string,
+): StoredOutbound {
+  const profile = getProfile(proposal.profileId);
+  return {
+    url,
+    payloadJson: proposal.outbound.payloadJson,
+    payloadBytes: proposal.outbound.payloadBytes,
+    stateKind: proposal.stateKind as StoredOutbound["stateKind"],
+    model: proposal.model,
+    profileId: proposal.profileId,
+    profileIdentity: proposal.profileIdentity,
+    questionsJson: profile ? canonical(profile.questions) : "",
+    questionsTextVersion: proposal.questionsTextVersion,
+    maxPayloadTokens: proposal.outbound.maxPayloadTokens,
+    notSent: proposal.outbound.notSent,
+  };
 }
 
 export function createModelJudge(deps: ModelDeps): ModelJudge {
@@ -211,6 +344,9 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
     async propose(input, signal) {
       const settings = deps.settings();
       const profile = settings.profile;
+      /** Execution-context facts as they were handed to the judge, and whether they were verified. */
+      const facts = input.facts ?? [];
+      const factsVerified = input.factsVerified === true;
 
       if (signal?.aborted)
         return frozen(settings, {
@@ -242,6 +378,22 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
           reason: `the call is not wholly visible to the model (${opaque.rule}), so it was not asked`,
         });
 
+      // Operational bounds come before the socket: a request that is not
+      // allowed to start must not queue, must not pay a round trip, and must
+      // not be reported as a model opinion.
+      const controls = deps.controls;
+      /** What the bounds looked like for this attempt, so a record can explain it. */
+      const observed = (): Partial<ProposalFields> => ({
+        ...(controls ? { breaker: controls.breaker.snapshot() } : {}),
+        ...(controls ? { queue: controls.limiter.snapshot() } : {}),
+        facts,
+        factsVerified,
+      });
+      const endpointUrl = new URL(
+        profile.endpointPath,
+        settings.baseUrl,
+      ).toString();
+
       const built = buildRequestPayload({
         stateKind: profile.stateKind,
         model: profile.model,
@@ -257,6 +409,22 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
         ...(input.facts === undefined ? {} : { facts: input.facts }),
       });
 
+      const payloadJson = wirePayloadJson(built.payload);
+      /**
+       * The outbound this attempt produced. `attempted` is set only where the bytes
+       * were handed to the transport, so the record says what the endpoint read.
+       */
+      const outboundOf = (attempted: boolean): ProposalOutbound => ({
+        url: endpointUrl,
+        payloadJson,
+        payloadBytes: payloadBytes(payloadJson),
+        attempted,
+        notSent: !attempted,
+        maskedShapes: built.maskedShapes,
+        maxPayloadTokens: settings.maxPayloadTokens,
+        questionsJson: canonical(profile.questions),
+      });
+
       if (built.overBudget)
         return frozen(settings, {
           kind: "defer",
@@ -264,26 +432,28 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
           reason: `the whole call does not fit the ${settings.maxPayloadTokens}-token payload budget (it estimates ${built.tokensEstimate} tokens even after context was removed), so it was not sent and never sent in pieces`,
           dropped: built.dropped,
           tokensEstimate: built.tokensEstimate,
+          facts,
+          factsVerified,
+          outbound: {
+            url: endpointUrl,
+            // Deliberately not recorded as an outbound: this is what the request
+            // *would* have been, and nothing was handed to the transport.
+            payloadJson: "",
+            payloadBytes: 0,
+            attempted: false,
+            notSent: true,
+            maskedShapes: built.maskedShapes,
+            maxPayloadTokens: settings.maxPayloadTokens,
+            // Not sent, so this is not question text that reached an endpoint.
+            questionsJson: "",
+          },
         });
 
-      // Operational bounds come before the socket: a request that is not
-      // allowed to start must not queue, must not pay a round trip, and must
-      // not be reported as a model opinion.
-      const controls = deps.controls;
-      /** What the bounds looked like for this attempt, so a record can explain it. */
-      const observed = (): Partial<Pick<ModelProposal, "breaker" | "queue">> =>
-        controls
-          ? {
-              breaker: controls.breaker.snapshot(),
-              queue: controls.limiter.snapshot(),
-            }
-          : {};
       const transportOptions: Omit<AskOptions, "signal"> = {
         baseUrl: settings.baseUrl,
         path: profile.endpointPath,
         profile,
-        state: built.payload.state,
-        questions: built.payload.questions,
+        payload: built.payload,
         timeoutMs: settings.timeoutMs,
         ...(deps.transport ? { transport: deps.transport } : {}),
         ...(deps.now ? { now: deps.now } : {}),
@@ -297,6 +467,7 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
           reason,
           dropped: built.dropped,
           tokensEstimate: built.tokensEstimate,
+          outbound: outboundOf(false),
           ...observed(),
         });
       if (controls) {
@@ -353,12 +524,23 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
             reason: "the model request failed unexpectedly",
             dropped: built.dropped,
             tokensEstimate: built.tokensEstimate,
+            outbound: outboundOf(true),
             ...observed(),
           });
         }
         if (error.kind === "cancelled") {
           giveUpProbe();
-          return operational("cancelled", "the request was cancelled");
+          return frozen(settings, {
+            kind: "defer",
+            reasonCode: "cancelled",
+            reason: "the request was cancelled",
+            dropped: built.dropped,
+            tokensEstimate: built.tokensEstimate,
+            // The bytes went out; the response was abandoned. That is evidence of
+            // an endpoint read, not of a refusal to ask.
+            outbound: outboundOf(true),
+            ...observed(),
+          });
         }
         controls?.breaker.record(outcomeFor(error.kind), error.kind);
         return frozen(settings, {
@@ -367,6 +549,7 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
           reason: `the model could not answer (${error.kind}: ${error.detail})`,
           dropped: built.dropped,
           tokensEstimate: built.tokensEstimate,
+          outbound: outboundOf(true),
           ...observed(),
         });
       }
@@ -379,6 +562,7 @@ export function createModelJudge(deps: ModelDeps): ModelJudge {
         latencyMs: result.latencyMs,
         dropped: built.dropped,
         tokensEstimate: built.tokensEstimate,
+        outbound: outboundOf(true),
         ...(result.usage ? { usage: result.usage } : {}),
         ...observed(),
       };

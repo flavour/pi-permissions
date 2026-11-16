@@ -13,6 +13,7 @@
  * never an `allow`.
  */
 
+import { payloadBytes, type WirePayload, wirePayloadJson } from "./outbound.js";
 import type { DecisionProfile } from "./profile.js";
 
 export type EndpointFailureKind =
@@ -45,7 +46,16 @@ export interface Usage {
   readonly output_tokens: number;
 }
 
-export interface AskResult {
+/** What the endpoint was shown, as serialized. Reported so a capture records the
+ * bytes actually handed over rather than a later reconstruction of them. */
+export interface OutboundRecord {
+  readonly url: string;
+  readonly payloadJson: string;
+  readonly payloadBytes: number;
+}
+
+/** The validated answers for one attempt. */
+export interface Answers {
   /** Question key → the raw in-range reading, before polarity inversion. */
   readonly readings: Readonly<Record<string, number>>;
   /** Question key → the label chosen by a `choice` answer, if any. */
@@ -58,6 +68,10 @@ export interface AskResult {
   readonly model: string;
   readonly usage?: Usage;
   readonly latencyMs: number;
+}
+
+export interface AskResult extends Answers {
+  readonly outbound: OutboundRecord;
 }
 
 /**
@@ -140,8 +154,11 @@ export interface AskOptions {
   readonly baseUrl: string;
   readonly path: string;
   readonly profile: DecisionProfile;
-  readonly state: unknown;
-  readonly questions: unknown;
+  /**
+   * The request, assembled by the caller from the payload builder. Serialized
+   * through the one outbound serializer, so the recorded bytes are the sent bytes.
+   */
+  readonly payload: WirePayload;
   readonly timeoutMs: number;
   /** Caller cancellation. Distinct from the request timeout in the failure kind. */
   readonly signal?: AbortSignal;
@@ -153,11 +170,8 @@ export interface AskOptions {
 export async function askSystemOne(options: AskOptions): Promise<AskResult> {
   const transport = options.transport ?? fetchTransport;
   const url = new URL(options.path, options.baseUrl).toString();
-  const payload = {
-    model: options.profile.model,
-    state: options.state,
-    questions: options.questions,
-  };
+  const payload = options.payload;
+  const payloadJson = wirePayloadJson(payload);
 
   const now = options.now ?? Date.now;
   const started = now();
@@ -184,7 +198,10 @@ export async function askSystemOne(options: AskOptions): Promise<AskResult> {
   }
   const latencyMs = Math.max(0, now() - started);
 
-  return parseAnswers(raw, options.profile, latencyMs);
+  return {
+    ...parseAnswers(raw, options.profile, latencyMs),
+    outbound: { url, payloadJson, payloadBytes: payloadBytes(payloadJson) },
+  };
 }
 
 function finiteUnit(value: unknown, key: string): number {
@@ -214,7 +231,7 @@ export function parseAnswers(
   raw: unknown,
   profile: DecisionProfile,
   latencyMs: number,
-): AskResult {
+): Answers {
   if (!isRecord(raw))
     throw new EndpointError("parse", "response is not an object");
 

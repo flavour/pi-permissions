@@ -7,7 +7,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createModelConsultant } from "./adapter.js";
 import { visible } from "./ask.js";
-import { type LoadedConfig, loadConfig } from "./config.js";
+import {
+  type CaptureBundle,
+  type CaptureIssue,
+  writeCapture,
+} from "./capture.js";
+import { EXTENSION_ID, type LoadedConfig, loadConfig } from "./config.js";
 import { Handler } from "./handler.js";
 import { IntentTracker } from "./provenance.js";
 import { writeRecord } from "./records.js";
@@ -17,14 +22,32 @@ import { GateRuntime } from "./runtime.js";
 /** Startup posture for the model, stating exactly what authority it holds. */
 function modelStatusText(config: LoadedConfig): string {
   const model = config.model;
+  const capture = captureStatusText(config);
   if (model.state === "ready") {
     if (model.mode === "enforce")
-      return `Model ENFORCE (profile ${model.profile}): a model deny blocks, a model allow still needs your approval. This profile is PROVISIONAL — unmeasured false-allow rate.`;
-    return `Model ${model.mode} (profile ${model.profile}, proposals only: no model authority).`;
+      return `Model ENFORCE (profile ${model.profile}): a model deny blocks, a model allow still needs your approval. This profile is PROVISIONAL — unmeasured false-allow rate. ${capture}`;
+    return `Model ${model.mode} (profile ${model.profile}, proposals only: no model authority). ${capture}`;
   }
   if (model.state === "invalid")
-    return `Model off: ${model.diagnostic ?? "invalid model configuration"}`;
-  return "Model off.";
+    return `Model off: ${model.diagnostic ?? "invalid model configuration"}. ${capture}`;
+  return `Model off. ${capture}`;
+}
+
+/**
+ * Whether replay evidence is being recorded, in the operator's own terms.
+ *
+ * Capture is opt-in and can refuse, so "enabled" is not the same as "recording":
+ * saying enabled with no bound would leave an operator who hit `file_limit`
+ * believing evidence existed when nothing was written.
+ */
+function captureStatusText(config: LoadedConfig): string {
+  const capture = config.capture;
+  if (!capture.enabled)
+    return "Evidence capture OFF (model.capture.enabled; replay unavailable).";
+  if (capture.diagnostic !== undefined)
+    return `Evidence capture ENABLED but COLLECTING NOTHING: ${capture.diagnostic}`;
+  const bounds = capture.retention;
+  return `Evidence capture ON: raw bundles in ${EXTENSION_ID}/, up to ${bounds.maxFiles} segment(s) of ${bounds.maxFileBytes} B, ${bounds.maxTotalBytes} B total ceiling, per-bundle ceiling ${bounds.maxBundleBytes} B. Contents are raw and unredacted: delete the directory to remove them.`;
 }
 
 /** The model step for one request snapshot, with that snapshot's own bounds. */
@@ -53,6 +76,12 @@ export default function install(pi: ExtensionAPI): void {
   const runtime = new GateRuntime();
   let lifetime = new AbortController();
   let turnId = randomUUID();
+  /**
+   * The most recent capture refusal, kept so `/permissions` can say why an
+   * operator who enabled `model.capture` is seeing no evidence, instead of leaving
+   * them to guess whether the gate collected nothing or wrote nothing.
+   */
+  let captureIssue: CaptureIssue | undefined;
   let expectedInitialUserMessage = false;
   const invalidate = () => {
     lifetime.abort();
@@ -127,6 +156,10 @@ export default function install(pi: ExtensionAPI): void {
           : "Endpoint: not contacted since load.",
         `Reviews: ${handler.pendingReviews} waiting or in dialog. Last decision: ${handler.lastDecision ?? "none this session"}.`,
       ];
+      if (captureIssue !== undefined)
+        lines.push(
+          `Capture refused (${captureIssue.failure}): ${captureIssue.detail}. Nothing was written; the decision it came from is unaffected.`,
+        );
       const message = lines.join("\n");
       if (ctx.hasUI) ctx.ui.notify(message, "info");
       else console.error(message);
@@ -203,6 +236,10 @@ export default function install(pi: ExtensionAPI): void {
           currentTool.sourceInfo.path === "builtin:bash"
         );
       };
+      const ask = consultant(config, runtime, () => {
+        const model = (ctx as { model?: { info?: { branch?: string } } }).model;
+        return model?.info?.branch;
+      });
       const decision = await handler.decide(request, config, {
         valid,
         mode: ctx.mode,
@@ -210,21 +247,39 @@ export default function install(pi: ExtensionAPI): void {
         signal,
         confirm: (title, message, options) =>
           ctx.ui.confirm(title, message, options),
-        model: consultant(config, runtime, () => {
-          const model = (ctx as { model?: { info?: { branch?: string } } })
-            .model;
-          return model?.info?.branch;
-        }),
-        // Authority comes from the resolved posture, not from what a model says
-        // about itself: an invalid enforce block grants nothing here.
-        modelAuthority:
-          config.model.state === "ready" && config.model.mode === "enforce"
-            ? "selected_profile"
-            : "none",
+        // Absent rather than `undefined`: `decide` reads a missing consultant as
+        // "nothing to ask" and does not reach for one. Authority is decided here
+        // from the resolved posture, never from what a model says about itself —
+        // an enforce block that failed to resolve grants nothing.
+        ...(ask === undefined
+          ? {}
+          : {
+              model: ask,
+              modelAuthority:
+                config.model.state === "ready" &&
+                config.model.mode === "enforce"
+                  ? ("selected_profile" as const)
+                  : ("none" as const),
+            }),
         record: (record) => {
           if (config.config.records !== false)
             writeRecord(getAgentDir(), record);
         },
+        // Evidence for replay, written beside the record and never instead of it.
+        // The Handler ignores what comes back: capture grants no authority and a
+        // refusal here cannot change a decision already made.
+        ...(config.capture.enabled
+          ? {
+              capture: (bundle: CaptureBundle) => {
+                const written = writeCapture({
+                  agentDir: getAgentDir(),
+                  retention: config.capture.retention,
+                  bundle,
+                });
+                if (!written.ok) captureIssue = written.issue;
+              },
+            }
+          : {}),
       });
       // Re-check the live object: this cannot protect against a later handler's mutations.
       if (!valid())

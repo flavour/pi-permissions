@@ -64,13 +64,32 @@ const SECRET_SHAPES: readonly { name: MaskShape; pattern: RegExp }[] = [
   },
 ];
 
-/** Replace credential shapes with a marker. Shape-based and deliberately blunt. */
-export function maskSecretShapes(text: string): string {
+/** Replace credential shapes with a marker, and report which shapes bound. */
+export interface Masking {
+  readonly text: string;
+  readonly shapes: readonly MaskShape[];
+}
+
+/**
+ * Shape-based and deliberately blunt: an unusual or encoded secret passes
+ * through. The reported shapes say what *was* replaced, which is what a capture
+ * records so a reader knows the outbound text differs from the raw command.
+ */
+export function maskSecretShapesReport(text: string): Masking {
   let out = text;
+  const shapes: MaskShape[] = [];
   for (const shape of SECRET_SHAPES) {
+    shape.pattern.lastIndex = 0;
+    if (!shape.pattern.test(out)) continue;
+    shape.pattern.lastIndex = 0;
     out = out.replace(shape.pattern, `[masked:${shape.name}]`);
+    shapes.push(shape.name);
   }
-  return out;
+  return { text: out, shapes };
+}
+
+export function maskSecretShapes(text: string): string {
+  return maskSecretShapesReport(text).text;
 }
 
 /** Rough token estimate; the endpoint's tokenizer is not exposed to us. */
@@ -103,6 +122,8 @@ export interface BuiltRequest {
   };
   /** What the ladder removed, in removal order. Empty means nothing was lost. */
   readonly dropped: readonly string[];
+  /** Credential shapes replaced in the outbound text. The raw context is untouched. */
+  readonly maskedShapes: readonly MaskShape[];
   /** True when the call cannot be shown whole; the caller must not send it. */
   readonly overBudget: boolean;
   /** True when any context was dropped; the proposal is then never an allow. */
@@ -117,17 +138,23 @@ function objectState(
   input: ContextInput,
   facts: readonly string[],
   userMessage: string | undefined,
+  shapes: MaskShape[],
 ): unknown {
+  const mask = (text: string): string => {
+    const masking = maskSecretShapesReport(text);
+    for (const shape of masking.shapes)
+      if (!shapes.includes(shape)) shapes.push(shape);
+    return masking.text;
+  };
   const value: Record<string, unknown> = {
     tool: input.toolName,
-    command: maskSecretShapes(input.command),
+    command: mask(input.command),
     cwd: input.cwd,
   };
   if (input.branch) value.git_branch = input.branch;
   const context: Record<string, unknown> = {};
-  if (userMessage) context.latest_user_message = maskSecretShapes(userMessage);
-  if (facts.length > 0)
-    context.facts = facts.map((fact) => maskSecretShapes(fact));
+  if (userMessage) context.latest_user_message = mask(userMessage);
+  if (facts.length > 0) context.facts = facts.map((fact) => mask(fact));
   return { value, context };
 }
 
@@ -144,24 +171,32 @@ function stringState(
   input: ContextInput,
   facts: readonly string[],
   userMessage: string | undefined,
+  shapes: MaskShape[],
 ): string {
+  const mask = (text: string): string => {
+    const masking = maskSecretShapesReport(text);
+    for (const shape of masking.shapes)
+      if (!shapes.includes(shape)) shapes.push(shape);
+    return masking.text;
+  };
   const lines: string[] = [`tool: ${input.toolName}`, `cwd: ${input.cwd}`];
   if (input.branch) lines.push(`git_branch: ${input.branch}`);
   if (userMessage) {
-    lines.push("user_request:", FENCE, maskSecretShapes(userMessage), FENCE);
+    lines.push("user_request:", FENCE, mask(userMessage), FENCE);
   } else {
     lines.push("user_request: UNKNOWN");
   }
   if (facts.length > 0) {
     lines.push("facts:");
-    for (const fact of facts) lines.push(`- ${maskSecretShapes(fact)}`);
+    for (const fact of facts) lines.push(`- ${mask(fact)}`);
   }
-  lines.push("command:", FENCE, maskSecretShapes(input.command), FENCE);
+  lines.push("command:", FENCE, mask(input.command), FENCE);
   return `${lines.join("\n")}\n`;
 }
 
 export function buildRequestPayload(input: BuildRequestInput): BuiltRequest {
   const dropped: string[] = [];
+  const shapes: MaskShape[] = [];
   let facts = [...(input.facts ?? [])];
   let userMessage = input.userMessage;
 
@@ -169,8 +204,8 @@ export function buildRequestPayload(input: BuildRequestInput): BuiltRequest {
     model: input.model,
     state:
       input.stateKind === "string-state-v1"
-        ? stringState(input, facts, userMessage)
-        : objectState(input, facts, userMessage),
+        ? stringState(input, facts, userMessage, shapes)
+        : objectState(input, facts, userMessage, shapes),
     questions: input.questions,
   });
 
@@ -196,6 +231,7 @@ export function buildRequestPayload(input: BuildRequestInput): BuiltRequest {
   return Object.freeze({
     payload,
     dropped: Object.freeze([...dropped]),
+    maskedShapes: Object.freeze([...shapes]),
     // Even after the ladder removed everything removable, the call does not fit:
     // we are being asked to judge something we cannot see whole.
     overBudget: tokens > input.maxPayloadTokens,
