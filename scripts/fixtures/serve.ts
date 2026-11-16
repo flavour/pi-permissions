@@ -28,7 +28,17 @@ import { readFileSync } from "node:fs";
 import { PROFILES } from "../../src/decisions/profile.ts";
 import { startEndpoint } from "./endpoint.ts";
 
+/**
+ * Reads `--name value` or `--name=value`. `--reading=<name>=<value>` is the equals
+ * form because its value itself contains a separator; accepting both forms here keeps
+ * `--model=test/model` from being silently ignored, which would otherwise report the
+ * profile's model while the operator believes they overrode it.
+ */
 function flag(name: string): string | undefined {
+  const inline = process.argv.find((argument) =>
+    argument.startsWith(`--${name}=`),
+  );
+  if (inline !== undefined) return inline.slice(name.length + 3);
   const index = process.argv.indexOf(`--${name}`);
   return index === -1 ? undefined : process.argv[index + 1];
 }

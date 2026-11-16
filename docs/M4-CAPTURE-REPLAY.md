@@ -76,11 +76,16 @@ model status, so:
 
 - capture still does not run on a rejected block, and the status still carries no
   `config` for anything downstream to read;
-- the request for evidence is answered with a reason:
-  `model.capture.enabled is set, but the model is off, so no evidence will be captured.`
+- the request for evidence is answered with a reason naming which precondition is
+  missing, so the remedy is not guessed at. Quoted verbatim:
+  - model refused: `model.capture.enabled is set, but the model is off, so no evidence
+    will be captured.`
+  - records off: `model.capture.enabled needs records to be enabled, so no evidence
+    will be captured. A bundle is evidence for one recorded decision; capturing
+    without the record would leave evidence with nothing to replay against.`
 
-The same posture already distinguished `records: false`, which stays separate because
-its remedy is different: enable records, not fix the model.
+The two stay separate because their remedies differ — fix the model, or enable
+records — and a single merged message would send an operator to the wrong setting.
 
 ### Storage discipline
 
@@ -156,7 +161,9 @@ network call happens on the default path.**
 Selection is exact. `--request <id>` finds a bundle or record carrying that id and
 says "no recorded decision with request id …" otherwise. There is no nearest-match
 fallback: a typo'd id must produce "no such decision", not an explanation of a
-different command. `--latest` takes the newest *record*, not the newest segment.
+different command. Running the script with no selector takes the newest *record*, not
+the newest segment, and there is no `--latest` flag to confuse the two — the library
+option is `latest: true`, and the CLI's flag-free mode is what sets it.
 
 Offline replay makes **no network call**, which is verified rather than assumed: with
 `globalThis.fetch` instrumented to count calls, `findReplayTargets`, `explainTarget`,
@@ -207,6 +214,33 @@ asked again, for real, about a command the operator only wanted to understand. T
 endpoint's answer to a live replay is a new reading, and the CLI prints that sentence
 next to it so it cannot be mistaken for evidence about the recorded decision.
 
+To exercise the acknowledged path without asking a real endpoint, stand up the fixture
+endpoint. The bundle's recorded url is what gets contacted, so the capture under test
+has to point at the fixture:
+
+```sh
+# A fixture that serves a well-formed decision and reports what it received.
+bun scripts/fixtures/serve.ts --port 7011 --compare /tmp/recorded-payload.json
+#   --kind allow|deny       serve a deny instead of an allow; flags accept
+#                           `--flag value` and `--flag=value` alike
+#   --reading=<name>=<value>  override one reading, to watch divergence surface
+#   --model <id>            the served model identity the response reports
+
+bun scripts/replay.ts --request <id> --live --acknowledge-live
+```
+
+The fixture prints `identical to the recorded payload, byte for byte` or `DIFFERS` for
+every body it receives, so exactness of the resend is observed rather than asserted by
+the caller. Its readings default to the profile's own allow band, so an offline
+re-score and a live re-ask agree unless a reading is deliberately overridden. It stays
+up until interrupted, because a second replay attempt is the normal case and a refused
+socket reads as "reached no endpoint".
+
+This stands in for the transport only. It exercises the acknowledgement and the
+byte-exactness of the resend; it says nothing about how a real endpoint answers. A
+recorded decision about real traffic is reproduced offline, or live against the
+endpoint that made it.
+
 ### Untrusted text
 
 Command, response and explanation text come from disk and from a model.
@@ -232,10 +266,13 @@ showing the explanation. Nothing is passed through a shell.
 
 ## Verification
 
+Counts below are as of 2026-11-17, recorded here as a milestone record rather than a
+live claim; `bun run verify` is the current check.
+
 ```
 bun test src/capture.test.ts src/replay.test.ts   # 39 tests (23 capture, 16 replay)
-bun test                                          # 464 pass, 0 fail
-bun tsc                                           # clean
+bun test                                          # 464 pass, 0 fail, 26 files
+bun run verify                                    # tsc, Biome, tests: clean
 ```
 
 The capture tests assert: directory `0700`/file `0600`; symlink refusal; a
@@ -248,12 +285,18 @@ path is refused and the file it pointed at is left untouched; and secrets masked
 the way out still appear raw in the recorded context, which is the asymmetry the
 privacy contract depends on being read.
 
-The replay tests assert: exact id selection with no fallback; `--latest` picks the
-newest record; a bundle whose record was pruned is still explainable and labelled
+The replay tests assert: exact id selection with no fallback; `latest: true` (the
+library option behind the CLI's flag-free newest-decision mode) picks the newest
+record, not the newest segment; a bundle whose record was pruned is still explainable and labelled
 "from capture"; the re-score reproduces an allow and flags a divergence; the
 re-score declines on no readings and on a missing band; live replay refused without
 acknowledgement and refused on `notSent`; a rebuilt assessment keeps *absent*
 readings absent rather than flattening them to an empty map.
 
-No test contacts a network. The live path is exercised only through its refusal and
-its plan, never through a fetch.
+No test reaches outside the machine. The fixture endpoint binds `127.0.0.1`, so the
+live path is exercised through real request bytes over a loopback socket rather than
+only through its refusal: one test asserts the plan carries the recorded payload and
+url verbatim, and another asserts the bytes a server actually received are identical
+to the stored payload — the property a reconstruction-based replay would silently
+fail. Nothing in the suite contacts a configured or real endpoint, and offline replay
+is verified to make zero `fetch` calls with `globalThis.fetch` instrumented.

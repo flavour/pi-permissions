@@ -122,6 +122,19 @@ answer is a **new endpoint reading**, printed separately and never treated as
 evidence about the recorded decision. `--field` prints raw recorded values, so it
 can reveal secrets that were masked outbound.
 
+To exercise the acknowledged live path without asking a real endpoint about a command
+you were only trying to understand, run the local fixture endpoint and point the
+bundle's recorded url at it:
+
+```sh
+bun scripts/fixtures/serve.ts --port 7011 --compare /tmp/recorded-payload.json
+```
+
+It serves a well-formed decision, stays up until interrupted, and prints whether each
+request body it received was identical to the recorded payload byte for byte — which is
+the property a reconstruction-based replay would silently fail. It stands in for the
+transport only; it says nothing about how a real endpoint answers.
+
 ## Boundary and limitations
 
 This is an application-level hook, **not a sandbox**. Covered built-in bash calls (including hook-mediated nested execution) must receive an effective rule or human allow. There is no special exemption for nested calls, and they do not establish human intent. Files, executables, aliases/functions, PATH, startup files, symlinks and backend/spawn hooks are not execution-bound. Tool metadata is not final-executor attestation. Supported use assumes the ordinary local Pi shell backend and trusted, non-mutating extension composition. A later hook can mutate an already-approved command; the extension cannot prevent that. Changes observed while awaiting review invalidate approval.
@@ -143,7 +156,7 @@ bun scripts/measure-enforcement.ts --guidance     # what each profile is for
 bun scripts/export-labels.ts          # label templates from your real decisions
 bun scripts/measure-enforcement.ts --labels <file>
 MODEL_BASE_URL=http://host:port bun run test:live   # opt-in endpoint contract check
-bun scripts/fixtures/serve.ts --port 7001   # stand-in endpoint, for replaying against
+bun scripts/fixtures/serve.ts --port 7011   # stand-in endpoint; reports byte-exactness (see capture and replay above)
 ```
 
 ## Evaluating a profile
