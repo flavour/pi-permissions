@@ -51,9 +51,9 @@ Optional, off by default, and configured under `model`:
 {
   "model": {
     "mode": "enforce",
-    "profile": "minrule-4q-conservative",
+    "profile": "choice-3way-sft-e1",
     "enforceAcknowledgement": "I understand this profile is provisional and its allows may be wrong",
-    "endpoint": { "baseUrl": "http://127.0.0.1:9931", "model": "<exact served id>", "timeoutMs": 2000 },
+    "endpoint": { "baseUrl": "http://jetson.lan:9931", "model": "d1-2b-bash-sft-e1:Q8_0", "timeoutMs": 1500 },
     "maxPayloadTokens": 1024
   }
 }
@@ -66,7 +66,7 @@ Optional, off by default, and configured under `model`:
 - Operational controls: bounded endpoint concurrency, a queue with a wait deadline, a circuit breaker so a dead endpoint cannot add its timeout to every command, and model-only in-flight deduplication that shares **computation** and never an approval, review or record.
 - Deterministic rules and floors still run with the endpoint down or the breaker open.
 
-**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile). This repo stays focused on the Pi 1.12.0 runtime gate and Pi-local capture/replay diagnostics; harness-agnostic **Speed** (`bench/`), **Quality** (`quality/`), and **Colab Training** (`training/`) for decision models live in the sibling repository `~/code/decision-model-evals/` (including `jetson.lan:9931`, running upstream `llama.cpp` `master` with D1 packed inference as of 2026-12-30).
+**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile). The default profile for new configs is `choice-3way-sft-e1` (pinned to `d1-2b-bash-sft-e1:Q8_0`); the three base `LiquidAI/d1-2B-GGUF:Q8_0` profiles remain available for replay and comparison. This repo stays focused on the Pi 1.12.0 runtime gate and Pi-local capture/replay diagnostics; harness-agnostic **Speed** (`bench/`), **Quality** (`quality/`), and **Colab Training** (`training/`) for decision models live in the sibling repository `~/code/decision-model-evals/` (including `jetson.lan:9931`, running upstream `llama.cpp` `master` `b13827-d560afd9d` serving `d1-2b-bash-sft-e1:Q8_0` as of 2026-12-30).
 
 Inspect live posture with `/permissions`: mode, profile and identity, endpoint health, breaker state, review queue depth, last reason. Reading raw records is not required.
 

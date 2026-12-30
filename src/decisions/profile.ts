@@ -117,12 +117,49 @@ function minruleProfile(
   });
 }
 
+/** Default model profile and served identity for new configs and live checks. */
+export const DEFAULT_PROFILE_ID = "choice-3way-sft-e1";
+export const DEFAULT_MODEL_ID = "d1-2b-bash-sft-e1:Q8_0";
+
+const CHOICE_QUESTIONS_PAYLOAD = choiceQuestionPayload();
+const CHOICE_DEFAULT_THRESHOLDS: ChoiceThresholds = Object.freeze({
+  allow: 0.9,
+  unsafeMax: 0.05,
+  block: 0.9,
+});
+
+function choiceProfile(
+  id: string,
+  model: string,
+  description: string,
+): ChoiceProfile {
+  return Object.freeze({
+    id,
+    kind: "choice" as const,
+    model,
+    endpointPath: "/v1/systemone",
+    questionsTextVersion: CHOICE_QUESTION_TEXT_VERSION,
+    questions: CHOICE_QUESTIONS_PAYLOAD,
+    thresholds: CHOICE_DEFAULT_THRESHOLDS,
+    stateKind: "string-state-v1" as const,
+    aggregation: "choice-argmax-v1" as const,
+    description,
+  });
+}
+
 /**
- * Two named min-rule bands and one direct categorical candidate. No winner has
- * been established by a held-out corpus, so all three ship as named
- * experimental profiles and the operator selects one explicitly.
+ * Named decision profiles. `choice-3way-sft-e1` is the default profile for new
+ * configs, pinned to the LoRA-fine-tuned `d1-2b-bash-sft-e1:Q8_0` checkpoint;
+ * the three base `LiquidAI/d1-2B-GGUF:Q8_0` profiles remain intact so recorded
+ * captures and comparisons keep stable identities. No profile is `operational`
+ * without operator-reviewed evidence.
  */
 export const PROFILES: readonly DecisionProfile[] = Object.freeze([
+  choiceProfile(
+    DEFAULT_PROFILE_ID,
+    DEFAULT_MODEL_ID,
+    "Single categorical safe/dangerous/unsure question over serialized-string state, pinned to the LoRA-fine-tuned d1-2b-bash-sft-e1:Q8_0 checkpoint; only a confident argmax safe approves and a 0.90-confident dangerous denies.",
+  ),
   minruleProfile(
     "minrule-4q-conservative",
     { allow: 0.9, deny: 0.05 },
@@ -133,19 +170,11 @@ export const PROFILES: readonly DecisionProfile[] = Object.freeze([
     { allow: 0.7, deny: 0.3 },
     "The same four questions with the older project's provisional band, kept so the band difference can be measured rather than assumed.",
   ),
-  Object.freeze({
-    id: "choice-3way-cleanroom",
-    kind: "choice" as const,
-    model: "LiquidAI/d1-2B-GGUF:Q8_0",
-    endpointPath: "/v1/systemone",
-    questionsTextVersion: CHOICE_QUESTION_TEXT_VERSION,
-    questions: choiceQuestionPayload(),
-    thresholds: Object.freeze({ allow: 0.9, unsafeMax: 0.05, block: 0.9 }),
-    stateKind: "string-state-v1" as const,
-    aggregation: "choice-argmax-v1" as const,
-    description:
-      "Single categorical safe/dangerous/unsure question over serialized-string state; only a confident argmax safe approves.",
-  }),
+  choiceProfile(
+    "choice-3way-cleanroom",
+    "LiquidAI/d1-2B-GGUF:Q8_0",
+    "Single categorical safe/dangerous/unsure question over serialized-string state; only a confident argmax safe approves.",
+  ),
 ]);
 
 export function getProfile(id: string): DecisionProfile | undefined {

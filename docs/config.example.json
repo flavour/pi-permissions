@@ -18,11 +18,11 @@
   "records": false,
   "model": {
     "mode": "shadow",
-    "profile": "minrule-4q-conservative",
+    "profile": "choice-3way-sft-e1",
     "maxPayloadTokens": 1024,
     "endpoint": {
       "baseUrl": "http://jetson.lan:9931",
-      "model": "LiquidAI/d1-2B-GGUF:Q8_0",
+      "model": "d1-2b-bash-sft-e1:Q8_0",
       "timeoutMs": 1500
     },
     "operational": {

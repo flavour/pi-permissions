@@ -16,7 +16,14 @@ import {
   CHOICE_QUESTION_TEXT_VERSION,
   DECISION_LABELS,
 } from "./choice.js";
-import { canonical, getProfile, PROFILES, profileIdentity } from "./profile.js";
+import {
+  canonical,
+  DEFAULT_MODEL_ID,
+  DEFAULT_PROFILE_ID,
+  getProfile,
+  PROFILES,
+  profileIdentity,
+} from "./profile.js";
 import {
   MINRULE_QUESTIONS,
   MINRULE_QUESTIONS_TEXT_VERSION,
@@ -33,19 +40,32 @@ function profile(id: string) {
 }
 
 test("the shipped profiles are named, distinct and complete", () => {
+  expect(DEFAULT_PROFILE_ID).toBe("choice-3way-sft-e1");
+  expect(DEFAULT_MODEL_ID).toBe("d1-2b-bash-sft-e1:Q8_0");
   expect(PROFILES.map((entry) => entry.id)).toEqual([
+    "choice-3way-sft-e1",
     "minrule-4q-conservative",
     "minrule-4q-judge-band",
     "choice-3way-cleanroom",
   ]);
   for (const entry of PROFILES) {
-    expect(entry.model).toBe("LiquidAI/d1-2B-GGUF:Q8_0");
+    expect(entry.model).toBe(
+      entry.id === DEFAULT_PROFILE_ID
+        ? DEFAULT_MODEL_ID
+        : "LiquidAI/d1-2B-GGUF:Q8_0",
+    );
     expect(entry.endpointPath).toBe("/v1/systemone");
     expect(entry.questionsTextVersion).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
     expect(entry.thresholds.allow).toBeGreaterThan(0);
     expect(entry.thresholds.allow).toBeLessThan(1);
     expect(profileIdentity(entry)).toMatch(/^[0-9a-f]{64}$/);
   }
+  const sft = profile("choice-3way-sft-e1");
+  const baseChoice = profile("choice-3way-cleanroom");
+  expect(sft.questions).toEqual(baseChoice.questions);
+  expect(sft.stateKind).toBe(baseChoice.stateKind);
+  expect(sft.thresholds).toEqual(baseChoice.thresholds);
+  expect(profileIdentity(sft)).not.toBe(profileIdentity(baseChoice));
 });
 
 test("the two min-rule profiles differ only by band, and that is visible in the identity", () => {

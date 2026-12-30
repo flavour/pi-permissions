@@ -103,9 +103,9 @@ rules, its verdict is recorded with the profile identity and all readings, and
 {
   "model": {
     "mode": "enforce",
-    "profile": "minrule-4q-conservative",
+    "profile": "choice-3way-sft-e1",
     "enforceAcknowledgement": "I understand this profile is provisional and its allows may be wrong",
-    "endpoint": { "baseUrl": "http://127.0.0.1:9931", "model": "…", "timeoutMs": 2000 },
+    "endpoint": { "baseUrl": "http://jetson.lan:9931", "model": "d1-2b-bash-sft-e1:Q8_0", "timeoutMs": 1500 },
     "maxPayloadTokens": 1024,
     "operational": { "dedupe": true, "concurrency": 1, "maxQueue": 2, "breakerFailures": 3 }
   }

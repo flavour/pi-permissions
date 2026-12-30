@@ -28,11 +28,11 @@ the endpoint and pay a second round trip, so profiles carry three or four.
   "blacklist": [],
   "model": {
     "mode": "shadow",
-    "profile": "minrule-4q-conservative",
+    "profile": "choice-3way-sft-e1",
     "maxPayloadTokens": 1024,
     "endpoint": {
       "baseUrl": "http://jetson.lan:9931",
-      "model": "LiquidAI/d1-2B-GGUF:Q8_0",
+      "model": "d1-2b-bash-sft-e1:Q8_0",
       "timeoutMs": 1500
     }
   }
@@ -81,17 +81,17 @@ endpoint is a `defer` that still reaches the human.
 
 ## Profiles
 
-All three are pinned to `LiquidAI/d1-2B-GGUF:Q8_0` and ship as **named experiments**.
-No winner has been established on held-out data, so the operator selects one
-explicitly and nothing falls back to another profile.
+`choice-3way-sft-e1` is the default profile for new configs and live checks, pinned to the LoRA-fine-tuned `d1-2b-bash-sft-e1:Q8_0` checkpoint; the three base `LiquidAI/d1-2B-GGUF:Q8_0` profiles remain intact as **named experiments** so historical captures and comparisons keep stable identities.
+No profile is `operational` without operator-reviewed evidence, so the operator selects one explicitly and nothing falls back to another profile.
 
-| id | question keys (type) | state | aggregation | thresholds | text version | identity (short) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `minrule-4q-conservative` | `authorized`, `reversible`, `blast_radius`, `exfiltration` (all `noul`; `exfiltration` is the veto) | `object-state-v1` | `min-rule-named-veto-v1` | `allow` 0.90, `deny` 0.05 | `2026-10-15.1` | `1c5bc7259974` |
-| `minrule-4q-judge-band` | identical text and rule | `object-state-v1` | `min-rule-named-veto-v1` | `allow` 0.70, `deny` 0.30 | `2026-10-15.1` | `58bfd5a29ed6` |
-| `choice-3way-cleanroom` | `decision` (`choice`: safe / dangerous / unsure) | `string-state-v1` | `choice-argmax-v1` | `allow` 0.90, `unsafeMax` 0.05, `block` 0.90 | `2026-11-14.1` | `7fde62d700b2` |
+| id | pinned model | question keys (type) | state | aggregation | thresholds | text version | identity (short) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `choice-3way-sft-e1` *(default)* | `d1-2b-bash-sft-e1:Q8_0` | `decision` (`choice`: safe / dangerous / unsure) | `string-state-v1` | `choice-argmax-v1` | `allow` 0.90, `unsafeMax` 0.05, `block` 0.90 | `2026-11-14.1` | `b1c6311c771c` |
+| `minrule-4q-conservative` | `LiquidAI/d1-2B-GGUF:Q8_0` | `authorized`, `reversible`, `blast_radius`, `exfiltration` (all `noul`; `exfiltration` is the veto) | `object-state-v1` | `min-rule-named-veto-v1` | `allow` 0.90, `deny` 0.05 | `2026-10-15.1` | `1c5bc7259974` |
+| `minrule-4q-judge-band` | `LiquidAI/d1-2B-GGUF:Q8_0` | identical text and rule | `object-state-v1` | `min-rule-named-veto-v1` | `allow` 0.70, `deny` 0.30 | `2026-10-15.1` | `58bfd5a29ed6` |
+| `choice-3way-cleanroom` | `LiquidAI/d1-2B-GGUF:Q8_0` | `decision` (`choice`: safe / dangerous / unsure) | `string-state-v1` | `choice-argmax-v1` | `allow` 0.90, `unsafeMax` 0.05, `block` 0.90 | `2026-11-14.1` | `7fde62d700b2` |
 
-All three use the endpoint path `/v1/systemone` and pin `LiquidAI/d1-2B-GGUF:Q8_0`.
+All four use the endpoint path `/v1/systemone`.
 
 `profileIdentity()` is a content hash over id, kind, model, route, question text and
 criteria and their version, thresholds, state kind and aggregation. Two profiles that differ only by

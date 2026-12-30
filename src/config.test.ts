@@ -176,7 +176,11 @@ describe("global policy configuration", () => {
         ),
       ),
     );
-    expect(loadConfig(agent).status).toBe("valid");
+    const loaded = loadConfig(agent);
+    expect(loaded.status).toBe("valid");
+    expect(loaded.model.state).toBe("ready");
+    expect(loaded.model.profile).toBe("choice-3way-sft-e1");
+    expect(loaded.model.config?.endpoint.model).toBe("d1-2b-bash-sft-e1:Q8_0");
   });
 });
 

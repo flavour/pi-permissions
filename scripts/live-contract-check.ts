@@ -19,6 +19,7 @@
 
 import { DEFAULT_MODEL_TIMEOUT_MS } from "../src/config.js";
 import {
+  DEFAULT_PROFILE_ID,
   getProfile,
   PROFILES,
   profileIdentity,
@@ -42,7 +43,7 @@ if (/\/\/[^/@]*@/.test(baseUrl)) {
   process.exit(2);
 }
 
-const profileId = process.env.MODEL_PROFILE ?? "minrule-4q-conservative";
+const profileId = process.env.MODEL_PROFILE ?? DEFAULT_PROFILE_ID;
 const profile = getProfile(profileId);
 if (!profile) {
   console.error(
