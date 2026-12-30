@@ -66,7 +66,7 @@ Optional, off by default, and configured under `model`:
 - Operational controls: bounded endpoint concurrency, a queue with a wait deadline, a circuit breaker so a dead endpoint cannot add its timeout to every command, and model-only in-flight deduplication that shares **computation** and never an approval, review or record.
 - Deterministic rules and floors still run with the endpoint down or the breaker open.
 
-**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile).
+**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile). This repo stays focused on the Pi 1.5.2 runtime gate and Pi-local capture/replay diagnostics; harness-agnostic **Speed** (`bench/`), **Quality** (`quality/`), and **Colab Training** (`training/`) for decision models live in the sibling repository `~/code/decision-model-evals/` (including `jetson.lan:9931`, running upstream `llama.cpp` `master` with D1 packed inference as of 2026-12-30).
 
 Inspect live posture with `/permissions`: mode, profile and identity, endpoint health, breaker state, review queue depth, last reason. Reading raw records is not required.
 

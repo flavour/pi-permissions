@@ -321,15 +321,21 @@ bun scripts/experiment.ts --compare <run-1> <run-2>   # comparability + outcome/
 
 ## What is not here
 
-- **M4d corpus intake.** No dataset is built from bundles yet. Bundles are raw, so
-  intake has to decide masking and rights before anything becomes a corpus; that is
-  M4d's decision, not a default here.
+- **Curated corpora, cross-model quality reports, and training (moved to `~/code/decision-model-evals/`).**
+  As of 2026-12-30, `pi-permissions` stays focused on the Pi 1.5.2 gate, local
+  capture/replay, and sanitized export. Harness-agnostic quality corpora/reports
+  (`quality/`) and Colab training (`training/`) live in `~/code/decision-model-evals/`.
+  Existing M3/M4c scripts (`compare-profiles.ts`, `measure-enforcement.ts`,
+  `scenario.ts`, `experiment.ts`) remain working here until their
+  `decision-model-evals` replacements are populated.
 - **Age-based deletion.** Retention refuses rather than deletes; see above.
-- **M4e reports.** None.
 - **Server/build metadata.** `response.servedModel` is recorded, and that is the
   endpoint's own claim. A model name is not a reproducible server build; nothing
-  here can pin the build that answered. Bundles and experiment manifests do not
-  pretend otherwise.
+  on `/v1/systemone` pins the build that answered. Bundles and experiment manifests
+  record `serverBuildMetadata: null` and do not pretend otherwise. Endpoint-level
+  build/serving provenance for `jetson.lan:9931` (which moved to upstream
+  `llama.cpp` `master` with D1 packed inference on 2026-12-30) is tracked in the
+  sibling repository `~/code/decision-model-evals/`.
 - **Retention pruning for bundles.** Rotation exists (segment per `maxFileBytes`);
   age-based deletion does not. Deleting evidence needs an explicit operator action.
 

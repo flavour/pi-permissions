@@ -174,6 +174,16 @@ identity.
 
 ## Measured, 2026-11-14, `http://jetson.lan:9931`
 
+> **Endpoint update (2026-12-30, operator-reported, not yet re-measured here):**
+> `jetson.lan:9931` now runs upstream `llama.cpp` `master`, where packed multi-question
+> inference for `d1` has landed (replacing the earlier 2026-11-05 private fork).
+> Endpoint-level serving and packing measurements live in the sibling repository
+> `~/code/decision-model-evals/`. Because packed multi-question readings depend on
+> the server build and pack composition (and `/v1/systemone` does not return server
+> build metadata), the 2026-11-14 rows below are historical and must be re-run
+> (`MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live` and `evaluate --live`)
+> against the upstream `master` build before relying on them.
+
 Floors skipped, so these describe the model alone. Labels are **draft synthetic
 judgements written for this repo**, not ground truth, and no case was executed.
 

@@ -2,6 +2,8 @@
 
 Status: implementation handoff, 2026-11-14. This document specifies the new standalone extension; it does not claim that it is implemented.
 
+> **Repo-boundary update (2026-12-30):** `pi-permissions` focuses on the **Pi 1.5.2 runtime gate and Pi-local operator tooling** (policy, human review, `/v1/systemone` client/resilience, private records, capture/replay, and sanitized label export). Harness-agnostic **Speed benchmarks, Quality evaluation corpora/reports, and Colab Training** live in the sibling repository `~/code/decision-model-evals/` (`bench/`, `quality/`, `training/`). Existing M3/M4c evaluation scripts in `pi-permissions` stay functional until their `decision-model-evals` replacements are populated and verified.
+
 ## 1. Goal and agreed scope
 
 Build `pi-permissions`, a standalone Pi extension that mediates **agent-issued bash tool calls** through:
@@ -265,10 +267,15 @@ The first dependable standalone release must demonstrate all of the following:
 
 Later evaluation/training completeness is not a prerequisite for the first shadow-capable milestone. Enabling automatic model decisions requires an explicitly selected, evaluated profile and honest documentation of residual error.
 
-## 12. Later corpus and model improvement (high-level only)
+## 12. Later corpus and model improvement (owned by `~/code/decision-model-evals/`)
 
-Build a large corpus from both repositories, attributed hub bypass cases, live shadow captures, adversarial mutations, realistic safe commands, and human-adjudicated middle cases. Deduplicate by families and keep related variants out of both training and held-out evaluation. Track intent-sensitive contrast pairs, shell-obfuscation families, false allows, false denies, review burden, latency, and operational failures.
+As of 2026-12-30, large-scale corpus curation, cross-model/profile quality evaluation, and model training live in the sibling repository `~/code/decision-model-evals/` (`quality/` and `training/`, with training executed on Google Colab) rather than inside this Pi extension repo.
 
-Evaluate traditional SFT and, as an alternative research path, the approach described at <https://www.cmpnd.ai/blog/weight-space-programming-dspy.html>. This is a future investigation, not a current dependency or an endorsement of unverified claims. Define measurable improvement and safety regression gates before selecting a training method. Version datasets, models, prompts, and thresholds together; retain a rollback profile. Do not let the model modify whitelist/blacklist policy.
+Handoff contract between the two repositories:
 
-Future optional features: narrow session approvals, a full-LLM reviewer on defer, richer controlled evidence, and additional tool coverage. Each requires its own acceptance criteria and must not silently widen this bash-only contract.
+- **`pi-permissions` → `decision-model-evals`:** sanitized, secret-scanned JSONL exports of bash decisions (`command`, `cwd`, optional `branch`/`userMessage`/`facts`, label provenance, and family IDs) with no Pi-private credentials or session secrets.
+- **`decision-model-evals` → `pi-permissions`:** a versioned model artifact (GGUF + exact served model identity) plus a pinned profile contract (`stateKind`, exact `questions`, `questionsTextVersion`, `aggregation`, `thresholds`, `profileIdentity`) backed by held-out quality evidence and serving benchmarks.
+
+Evaluate traditional SFT and, as an alternative research path, the approach described at <https://www.cmpnd.ai/blog/weight-space-programming-dspy.html>. Define measurable improvement and safety regression gates before selecting a training method. Version datasets, models, prompts, and thresholds together; retain a rollback profile. Do not let the model modify whitelist/blacklist policy.
+
+Future optional Pi-side features: narrow session approvals, a full-LLM reviewer on defer, richer controlled evidence, and additional tool coverage. Each requires its own acceptance criteria and must not silently widen this bash-only contract.

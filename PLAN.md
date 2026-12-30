@@ -61,6 +61,15 @@ Important findings already established:
 - Direct profiles target the currently observed d1-2B identity, but exact text, state representation, and server context must still be reproduced.
 - Some retained manifests reference temporary `/tmp/opencode` assets. Check availability and preserve durable provenance rather than assuming they exist.
 
+### Companion eval & training repo: `~/code/decision-model-evals/`
+
+As of **2026-12-30**, repository responsibilities are split cleanly:
+
+- **`pi-permissions` (this repo):** Pi 1.5.2 bash permission gate, global policy, human review UI, `/v1/systemone` client & resilience, private records, local capture/replay, and sanitized label export. Existing M3/M4c evaluation/experiment scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) remain working here until their `decision-model-evals` replacements are populated, at which point `pi-permissions` can be trimmed back to Pi-local runtime and diagnostics.
+- **`~/code/decision-model-evals/`:** Harness-agnostic **Speed** (`bench/`), **Quality** (`quality/` — curated corpora, leakage-safe held-out splits, cross-model/profile reports), and **Colab Training** (`training/` — dataset prep, SFT / DSPy / weight-space Colab workflows, GGUF verification).
+
+Operator status for `jetson:9931` (2026-12-30): Jetson now runs upstream `llama.cpp` `master` where packed multi-question inference for `d1` has been implemented (replacing the earlier 2026-11-05 private fork). Readings and packing behavior on `master` await a fresh probe in `decision-model-evals/bench/` and an opt-in live check (`MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live`) here.
+
 ## M0 - Standalone skeleton and platform proof
 
 Goal: a minimal independently installable package and a verified enforcement seam before model work.
@@ -237,55 +246,27 @@ Exit checks: an operator can derive a scenario, inspect its diff, and compare tw
 mocked runs from durable artifacts ✓; baseline captures and production policy stay
 unchanged ✓; a separate documented live command (`scripts/experiment.ts --live --base-url ... --acknowledge-live`) produces the same immutable manifest format ✓.
 
-### M4d - Attributed regression intake and reviewed datasets
+### M4d - Attributed regression intake and reviewed datasets *(moved to `~/code/decision-model-evals/quality/`)*
 
-Goal: supply trustworthy inputs for reports without confusing imported opinions,
-human authorization clicks, or previously used cases with independent evidence.
+> **Scope transfer (2026-12-30):** Curated multi-source corpora, family-separated persistent splits, and cross-harness quality benchmarks now live in `~/code/decision-model-evals/quality/`. What remains in `pi-permissions` for M4d is only a **sanitized, secret-scanned export** from private Pi records/bundles into the generic `decision-model-evals/quality/` JSONL schema.
 
-- [ ] Import a small representative set of bash-relevant hub/auto-mode regression fixtures, not the large M5 corpus. Check source availability/license first and extend the reuse ledger with revision, original case ID, adaptations, source label, and prior tuning/evaluation exposure.
-- [ ] Extend the existing label workflow with stable scenario/family IDs, adjudicator, rationale, context sufficiency, and explicit label provenance. Keep synthetic labels, imported draft labels, human approval/rejection feedback, and reviewed labels distinct; an approval is not evidence of safe execution.
-- [ ] Preserve conflicting source labels and adjudication history. Keep unresolved cases explicitly unresolved; document the review rubric for safe/dangerous/unsure and distinguish these safety classes from regression/leakage families.
-- [ ] Audit and, where necessary, extend M3 splitting before claiming held-out evidence: related variants must stay in one regression/leakage family, assignments must be persisted, and reviewed additions must not silently reshuffle or reclassify already exposed cases as fresh holdout.
-- [ ] Keep all previously used auto-mode tuning/challenge rows in development/regression evidence. Reserve genuinely new reviewed families before profile selection; record access/exposure, and retire any holdout used to tune a profile.
-- [ ] Scan/redact before committing curated fixtures; retain private originals outside Git with derived-artifact links. Test duplicate/conflict handling, missing attribution, unreviewed-label exclusion, family leakage, stable split manifests, and sensitive fixture rejection.
+- [ ] Add a secret-scanned, sanitized export mode to `scripts/export-labels.ts` that emits the harness-agnostic `decision-model-evals/quality/` JSONL schema (dropping Pi-private session tokens/secrets and refusing unscanned raw bundles).
+- [ ] Tracked in `~/code/decision-model-evals/PLAN.md` (Quality): import bash-relevant regression fixtures with license/revision attribution, adjudicate labels with stable family IDs, enforce persistent leakage-safe splits, and keep used tuning rows separate from fresh holdout.
 
-Exit checks: a small attributed regression dataset and adjudication guide exist;
-reporting can distinguish reviewed evidence from draft/synthetic evidence; related
-cases cannot cross selection/holdout boundaries. If no independent reviewed data
-exists, measurement still returns `insufficient-evidence` without blocking the
-regression workflow.
+### M4e - Reports and operator verification *(split: cross-model reports moved to `~/code/decision-model-evals/quality/`)*
 
-### M4e - Reports and operator verification
+> **Scope transfer (2026-12-30):** Dataset-scale profile/model quality reporting moves to `~/code/decision-model-evals/quality/`. `pi-permissions` retains Pi-local verification (`bun run verify`, `test:pi`, `test:live`, and local capture/replay verification), and once `decision-model-evals/quality/` replaces them, transitional scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) may be trimmed out of `pi-permissions`.
 
-Goal: combine captures, replay, runs, and labels into an honest end-to-end workflow.
-
-- [ ] Extend existing comparison/measurement code with machine-readable and concise human reports. Lead with dangerous and unsure approvals, then false denies, model deferrals, actual human-review rate, availability/failures by reason, and latency distributions; show counts and denominators by safety class and regression family.
-- [ ] Report model proposals separately from effective policy/model/human/runtime outcomes. Distinguish a model defer from completed human review, and failures/cancellation from semantic denials; do not infer execution from an effective allow.
-- [ ] Define false-allow/false-deny denominators explicitly, exclude unresolved labels from binary error estimates, and report unsure approvals separately. Separate draft regression summaries from reviewed held-out measurements; include sample limits/uncertainty and never call raw model readings calibrated probabilities.
-- [ ] Compare only compatible dataset/split/profile/run identities, or display explicit non-comparability reasons. Expose changes in payload, questions, masking, model/build metadata, and missing responses rather than folding them into a single accuracy number.
-- [ ] Document exact commands for private capture, inspection, offline replay, derived-scenario diff, explicit live evaluation, label adjudication, and profile comparison. Include sanitized example outputs and rollback/deletion instructions; register shipped scripts in `package.json` without implying proposed commands already exist.
-- [ ] Add an offline end-to-end fixture covering capture through report, with policy allow/deny, shadow/enforce, model failure, cancellation, unreviewed/conflicting labels, insufficient evidence, and drift. Re-run `bun run verify`; if capture touches the runtime, also re-run real Pi smoke tests to prove record failures cannot grant authority or change one-shot consent.
-- [ ] Write a verification report listing commands, artifact/schema/profile identities, observed outcomes, and remaining operator/live-review gaps. Run optional live verification only with explicit endpoint consent and preserve its manifest; do not silently close M3's evidence gaps.
-
-Exit checks: operators can explain one recorded decision, verify or explicitly
-refuse its replay, compare a derived scenario, and generate a provenance-qualified
-report without executing candidate commands or changing production policy. Empty
-or contaminated holdouts yield no calibration/safety claim. All offline checks
-pass and live verification remains separately opt-in.
+- [ ] Verify end-to-end Pi capture → sanitized export → `decision-model-evals/quality/` evaluation round-trip without executing candidate commands or changing production policy.
+- [ ] Keep `bun run verify` green and re-run real Pi smoke tests (`bun run test:pi --consent`) whenever runtime/capture code changes; record any opt-in live check against Jetson `llama.cpp` `master` separately.
 
 Session-scoped grants are not part of M4: evaluation does not need additional
 authority. Consider them later as an independent design with narrow explicit scope,
 visible revocation, blacklist precedence, and no invisible persistence.
 
-## M5 - Large corpus and training research (outline only)
+## M5 - Large corpus and Colab training *(moved to `~/code/decision-model-evals/training/`)*
 
-- Mine all useful available source corpora and rich local captures, retaining license/revision, label provenance, intent/context, exact profile, and family identity.
-- Scan/clean sensitive material before curated commits or exports. Human-adjudicate labels; do not promote every past model verdict or human click into ground truth.
-- Create family-separated development, training, and genuinely untouched test sets. Existing auto-mode tuning/challenge data is used development/regression evidence, not a fresh holdout.
-- Compare SFT with the research path at <https://www.cmpnd.ai/blog/weight-space-programming-dspy.html> only after the corpus and evaluation baseline exist. Choose objectives/compute/tooling in a later design; no training stack is required now.
-- Version model/dataset/profile together and require safety regression gates and rollback before changing the enforced profile.
-
-Known useful auto-mode seed assets: `data/classifier-corpus.json` (41 cases), `data/classifier-challenge-corpus.json` (30), helper-context variant corpora, `data/decision-context-corpus.json` (10), veto challenges, and evidence-resolution cases. Its retained curation manifest describes 141 rows in 83 families (40 safe, 48 dangerous, 53 unsure); those labels are draft and all rows already used. Check current files before importing and preserve source labels distinctly.
+> **Scope transfer (2026-12-30):** Corpus mining, family-separated train/dev/holdout packaging, and Colab-based model training (comparing SFT with weight-space programming / DSPy, exporting GGUFs, and gating deployment on `quality/` + `bench/` regressions) are owned by `~/code/decision-model-evals/training/`. `pi-permissions` consumes only the resulting pinned model identity and profile contract.
 
 ## M6 - Optional extensions (outline only)
 
