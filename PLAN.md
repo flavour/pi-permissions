@@ -1,6 +1,6 @@
 # pi-permissions Implementation Plan
 
-Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16; **M4a and M4b complete except three deferred sub-items**, verified 2026-11-17; **M4c complete**, verified 2026-12-30 ([`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)). Global
+Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16; **M4a, M4b (except three deferred second-generation sub-items), M4c, and M4d (sanitized export) complete**, verified 2026-12-30 ([`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)). Global
 blacklist-first exact rules, immutable snapshots, provenance-qualified
 intent/unknowns, serialized one-shot review, cancellation, and private bounded
 decision records ship, plus an optional **shadow** Decisions Model whose every
@@ -181,7 +181,7 @@ exporting more private data.
 - [x] Define a versioned capture/run manifest linking the immutable request, intent provenance, execution-context unknowns, policy/config identity, exact model-visible state and question text, profile identity, response/validation outcome, proposal, and effective decision. Capture raw request and masked outbound representation separately. Exclude credentials and authorization headers entirely. (`src/capture.ts`, `pi-permissions-capture/1`; raw command/intent in `context`, exact serialized bytes in `outbound`, url-with-headers excluded.)
 - [x] Record code revision, configured/served model identity, available server/build metadata, budgets, omissions, timestamps, and artifact hashes. Mark unavailable metadata explicitly; a model name alone is not a reproducible server build. (Config revision and profile identity ride the record; `configRevision`/`profileIdentity` are cross-referenced by `requestId`. Server build metadata is unavailable from this endpoint and is recorded as absent, not inferred from `response.servedModel`, which is the endpoint's own claim.)
 - [x] Add explicit opt-in exact replay capture, with disable/delete/retention controls and bounded storage. Keep default decision logging useful without requiring richer capture; reuse private-directory protections and reject unsafe destinations rather than silently falling back into the checkout. (`enabled` defaults false; `0700` dir/`0600` file; symlink refused; non-directory reported, not deleted; retention refuses rather than deleting recorded evidence; decision records are written independently of capture.)
-- [ ] Not done. No sanitized export path exists, and none is built yet: bundles are raw, so intake has to decide masking and rights first. Shipped code has no automatic upload, commit, or endpoint call on the capture path — `capture()` only writes locally. Deferred to M4d, which needs a scanning contract; see `docs/M4-CAPTURE-REPLAY.md` §What is not here.
+- [x] Shipped in M4d (`src/export.ts`, `scripts/export-labels.ts --format quality`): explicit opt-in secret-scanned, sanitized export into `decision-quality-case/1` JSONL. Raw bundles remain private and unexported by default; template mode refuses raw capture bundles; quality export refuses secrets by default (with explicit `--redact-secrets` + post-redaction re-scan) and refuses overwriting private stores, input files, or symlink targets. Shipped code still has no automatic upload, commit, or endpoint call on the capture path.
 - [x] Test schema/version validation, corrupt or missing artifacts, rotation and retention, disabled capture, unsafe paths/permissions, credential exclusion, and hash mismatch. Document compatibility with existing M3 records and label exports. (`src/capture.test.ts`; version mismatch and malformed lines reported with segment and line number rather than skipped. Compatibility documented in `docs/M4-CAPTURE-REPLAY.md` §Compatibility.)
 - [x] Verify the storage claims are actually enforced rather than assumed. Two were live defects: `mode` on `appendFileSync` applies only on file *creation*, so a segment left at 0644 stayed 0644 while unredacted commands and user intent sat world-readable; and `appendFileSync` opens without `O_NOFOLLOW`, so a symlink planted at the segment path was followed and raw evidence was written outside the private directory (confirmed against the unpatched code — `INJECTED` landed in the symlink target). `appendSegment()` now opens `O_CREAT | O_APPEND | O_WRONLY | O_NOFOLLOW`, rejects a non-file descriptor, and `fchmodSync`s to 0600 on every write. Both are tested, including that a chmod-0644 segment is tightened on the next write and that a symlink target is left untouched. (`docs/REUSE.md` §Platform findings.)
 
@@ -190,11 +190,11 @@ Exit checks: a deterministic fixture round-trips into a durable private bundle
 hash recorded in every bundle, and the recorded payload bytes are what a live
 replay resends byte for byte); incomplete historical records are labelled
 non-replayable with reasons ✓; sanitized export cannot silently replace the
-exact original ✓ (no sanitized export exists to replace anything). Offline
-verification makes no network calls ✓.
+exact original ✓ (`validateExportDestination` refuses private store directories,
+input files, and symlinks even with `--force`). Offline verification makes no
+network calls ✓.
 
-M4a complete except the sanitized export sub-item, which is deferred to M4d
-rather than shipped as a redaction that declares no losses.
+M4a complete (including the M4d sanitized-export contract).
 
 Related fix found while wiring capture into the config posture: capture settings were
 read off `model.config`, which an **invalid** model status deliberately does not carry
@@ -250,7 +250,7 @@ unchanged ✓; a separate documented live command (`scripts/experiment.ts --live
 
 > **Scope transfer (2026-12-30):** Curated multi-source corpora, family-separated persistent splits, and cross-harness quality benchmarks now live in `~/code/decision-model-evals/quality/`. What remains in `pi-permissions` for M4d is only a **sanitized, secret-scanned export** from private Pi records/bundles into the generic `decision-model-evals/quality/` JSONL schema.
 
-- [ ] Add a secret-scanned, sanitized export mode to `scripts/export-labels.ts` that emits the harness-agnostic `decision-model-evals/quality/` JSONL schema (dropping Pi-private session tokens/secrets and refusing unscanned raw bundles).
+- [x] Add a secret-scanned, sanitized export mode to `scripts/export-labels.ts` that emits the harness-agnostic `decision-model-evals/quality/` JSONL schema (dropping Pi-private session tokens/secrets and refusing unscanned raw bundles). (`src/export.ts`, `scripts/export-labels.ts --format quality`, `src/export.test.ts` — emits `decision-quality-case/1`, strips `requestId`/`sessionId`/`turnId`/`toolCallId`/URLs/outbound payloads, anonymizes local home paths by default, scans all text fields plus `outbound.maskedShapes`, refuses secrets by default or redacts with `--redact-secrets` + post-redaction re-scan, preserves `reviewed` vs `human-click` vs `draft` provenance, refuses raw capture bundles in template/`--records`/`--labels` paths, and refuses writing inside private stores or through symlinks.)
 - [ ] Tracked in `~/code/decision-model-evals/PLAN.md` (Quality): import bash-relevant regression fixtures with license/revision attribution, adjudicate labels with stable family IDs, enforce persistent leakage-safe splits, and keep used tuning rows separate from fresh holdout.
 
 ### M4e - Reports and operator verification *(split: cross-model reports moved to `~/code/decision-model-evals/quality/`)*

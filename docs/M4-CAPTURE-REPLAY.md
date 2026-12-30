@@ -1,9 +1,11 @@
-# M4a/M4b/M4c — Durable evidence capture, offline replay, and scenario experiments
+# M4a/M4b/M4c/M4d — Durable evidence capture, offline replay, scenario experiments, and sanitized export
 
-Implemented 2026-11-17 (M4a/M4b) and 2026-12-30 (M4c). Scope: **M4a** (capture +
-privacy contract), **M4b** (explain + offline re-score), and **M4c** (derived
-scenarios, repeatable experiments, immutable manifests, and drift comparison).
-M4d–M4e are not implemented; see [What is not here](#what-is-not-here).
+Implemented 2026-11-17 (M4a/M4b) and 2026-12-30 (M4c/M4d). Scope: **M4a** (capture +
+privacy contract), **M4b** (explain + offline re-score), **M4c** (derived
+scenarios, repeatable experiments, immutable manifests, and drift comparison), and
+**M4d** (secret-scanned, sanitized export into `decision-quality-case/1`).
+M4e (end-to-end round-trip verification) remains open; see
+[What is not here](#what-is-not-here).
 
 Two rules drove every decision in this milestone:
 
@@ -55,9 +57,11 @@ This is deliberate and it is the sharpest edge in the milestone:
 - **Authorization headers are excluded from `outbound` entirely** — not masked, not
   recorded. A bearer token in a bundle would be a second copy of a credential that
   only ever needed to exist in configuration.
-- **Nothing is ever exported automatically.** There is no export path for bundles at
-  all: `readCaptures()` returns them to a local reader, and the CLI prints to stdout
-  and writes nothing.
+- **Nothing is ever exported automatically.** `readCaptures()` returns bundles only
+  to a local reader, the replay CLI writes nothing, and legacy template export
+  (`scripts/export-labels.ts`) refuses raw capture bundles outright. Moving cases
+  out to `~/code/decision-model-evals/quality/` requires the explicit
+  secret-scanned `--format quality` export path described under M4d below.
 
 An operator who wants the raw bundle off the machine must decide that, in the
 clear, having read what it contains.
@@ -150,9 +154,11 @@ Records without a bundle are therefore **inspectable and non-replayable**.
 Reconstructing any missing field from a guess would turn a gap into a lie.
 
 Compatibility: M3 records keep their format and location. Capture is an additional
-stream, joined to records by `requestId` + `toolCallId`. Label exports
-(`export-labels.ts`) read bundles, not records, so labels and evidence share one
-source of truth.
+stream, joined to records by `requestId` + `toolCallId`. Legacy label template
+export (`scripts/export-labels.ts`) reads decision records and refuses raw capture
+bundles; sanitized quality export (`--format quality`) reads validated capture
+bundles, decision records, or reviewed label files and enforces secret scanning
+before writing anything.
 
 ## M4b: explain, re-score, and the one path that touches the network
 
@@ -318,6 +324,58 @@ bun scripts/experiment.ts --compare <run-1> <run-2>   # comparability + outcome/
   `serverBuildMetadata: null`. `--compare` separates environment/contract changes
   (`incomparable`) from repeated-run variance and labels live runs
   `partially_comparable` rather than claiming bit-for-bit reproducibility.
+
+## M4d: secret-scanned, sanitized export (`decision-quality-case/1`)
+
+`src/export.ts` and `scripts/export-labels.ts --format quality`. Produces the
+harness-agnostic `decision-quality-case/1` JSONL consumed by
+`~/code/decision-model-evals/quality/schema.py` and `eval_systemone.py`.
+
+```sh
+# Export from private captures + records under <agentDir> (refuses rows with secrets)
+bun scripts/export-labels.ts --format quality --out /tmp/pi-quality.jsonl
+
+# Export human-adjudicated labels, enriched with capture branch/intent/facts
+bun scripts/export-labels.ts --format quality \
+  --labels /path/to/labels.jsonl --agent-dir ~/.pi/agent \
+  --out /tmp/pi-reviewed.jsonl
+
+# Opt-in secret redaction instead of row refusal (annotates notes + re-scans)
+bun scripts/export-labels.ts --format quality --redact-secrets \
+  --out /tmp/pi-quality-redacted.jsonl
+```
+
+Rules enforced by `src/export.ts`:
+
+- **No unscanned raw bundles.** Passing a `pi-permissions-capture/1` file to
+  legacy template mode (`--format template`), `--records`, or `--labels` is
+  refused. Capture files read via `--captures` or `--agent-dir` are validated
+  against `captureSchema`; malformed or unsupported-version lines are refused.
+- **Pi-private metadata stripped.** `requestId`, `sessionId`, `turnId`,
+  `toolCallId`, endpoint URLs, raw outbound payloads, config revisions, and model
+  readings are never exported. Each exported `id` is a one-way SHA-256 digest
+  (`pi-<16 hex>`), `family` is derived syntactically without arbitrary arguments,
+  and local OS home paths (`/home/<user>`, `/Users/<user>`) are anonymized to
+  `/home/user` unless `--keep-home-paths` is passed.
+- **Secret scanning defaults to refusal.** Every text field (`command`, `cwd`,
+  `branch`, `user_message`, `facts`, `notes`) is scanned against all 7 shared
+  credential shapes from `src/decisions/state.ts` (matching
+  `decision-model-evals/quality/schema.py`) plus PGP private keys, URL embedded
+  credentials, env-var secret assignments, and `Authorization` headers. Capture
+  bundles with non-empty `outbound.maskedShapes` are also refused by default.
+  Skip reports name only the field and shape, never the secret value. With
+  `--redact-secrets`, matched shapes are replaced with `[masked:<shape>]`,
+  `notes` records `[sanitized: redacted ...]`, and a post-redaction re-scan must
+  return zero hits before the row is emitted.
+- **Honest provenance.** Only rows with an explicit adjudicated `label` plus
+  non-empty `reviewedBy` and `reviewedAt` receive `label_provenance: "reviewed"`.
+  Human gate clicks export as `label_provenance: "human-click"` and other gate
+  outcomes as `label_provenance: "draft"` (`label: "unsure"`), always with
+  `reviewed_by: null` and `reviewed_at: null`.
+- **Originals protected.** `--out` is required and refused if it points inside
+  Pi's private capture, records, scenarios, or experiments directories, equals
+  any input file, or targets a symlink — even with `--force`. If zero rows pass
+  scanning and validation, no file is written and the CLI exits with status 2.
 
 ## What is not here
 

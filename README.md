@@ -93,9 +93,13 @@ thresholds it was scored under, and the raw command and user intent.
 **Bundles are raw and unredacted.** Secrets are masked on the way *out* to the
 endpoint and not on the way *in* to storage, so a bundle can contain a credential
 the endpoint never saw. That is the only way "what did we actually send?" stays
-answerable. Nothing exports or uploads a bundle automatically, and retention
-refuses when full rather than deleting recorded evidence to make room. See
-[`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md) for the full contract.
+answerable. Nothing exports or uploads a bundle automatically, retention refuses
+when full rather than deleting recorded evidence to make room, and exporting
+cases to `~/code/decision-model-evals/quality/` requires the explicit
+secret-scanned `--format quality` export mode (`scripts/export-labels.ts`), which
+strips Pi-private identifiers, refuses secret-bearing rows by default, and cannot
+overwrite private stores. See [`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)
+for the full contract.
 
 `scripts/replay.ts` explains a recorded decision. It writes nothing and contacts
 nothing on its default path:
@@ -171,6 +175,7 @@ bun run test:pi --consent           # opt-in disposable Git install + real Node/
 bun run evaluate                     # profile comparison over labelled cases (fake endpoint)
 bun scripts/measure-enforcement.ts --guidance     # what each profile is for
 bun scripts/export-labels.ts          # label templates from your real decisions
+bun scripts/export-labels.ts --format quality --out /tmp/quality.jsonl  # secret-scanned export for decision-model-evals/quality/
 bun scripts/measure-enforcement.ts --labels <file>
 MODEL_BASE_URL=http://host:port bun run test:live   # opt-in endpoint contract check
 bun scripts/fixtures/serve.ts --port 7011   # stand-in endpoint; reports byte-exactness (see capture and replay above)
