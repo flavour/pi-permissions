@@ -31,18 +31,11 @@
  */
 
 import {
-  closeSync,
-  constants,
   existsSync,
-  fchmodSync,
-  fstatSync,
   lstatSync,
-  mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   statSync,
-  writeSync,
 } from "node:fs";
 import { basename, join } from "node:path";
 import {
@@ -57,6 +50,11 @@ import {
   getProfile,
 } from "./decisions/profile.js";
 import type { DecisionRecord } from "./handler.js";
+import {
+  appendPrivateLine,
+  ensurePrivateDirectory,
+  PrivateStoreError,
+} from "./private-store.js";
 import type { ModelAssessment } from "./request.js";
 import {
   modelIdentityString,
@@ -417,25 +415,23 @@ export function captureSegments(agentDir: string): readonly string[] {
           ? []
           : [{ name, sequence, path: join(directory, name) }];
       })
-      .filter((entry) => statSync(entry.path).isFile())
+      .filter((entry) => {
+        const stat = lstatSync(entry.path);
+        return !stat.isSymbolicLink() && stat.isFile();
+      })
       .sort((a, b) => a.sequence - b.sequence)
       .map((entry) => entry.path)
   );
 }
 
 function ensureDirectory(directory: string): CaptureFailure | undefined {
-  if (existsSync(directory)) {
-    const stat = lstatSync(directory);
-    if (stat.isSymbolicLink()) return "symlink_refused";
-    if (!stat.isDirectory()) return "unwritable";
-    return undefined;
-  }
-  try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    return undefined;
-  } catch {
-    return "unwritable";
-  }
+  // The mode and the symlink rule live in one place, because the derived-scenario
+  // and experiment stores have to honour the same two defects this code had. A
+  // refusal to create a directory is never a missing-file report: `unwritable` is
+  // what an operator needs to hear when the store itself cannot be opened.
+  const refused = ensurePrivateDirectory(directory);
+  if (refused === undefined) return undefined;
+  return refused === "symlink_refused" ? "symlink_refused" : "unwritable";
 }
 
 function refuse(failure: CaptureFailure, detail: string): CaptureResult {
@@ -446,30 +442,12 @@ function refuse(failure: CaptureFailure, detail: string): CaptureResult {
  * Append one line to a segment without following a symlink or leaving permissions
  * up to the umask.
  *
- * `appendFileSync` cannot do either job: its `mode` only applies when the file is
- * *created*, so a segment that already exists keeps whatever mode it was given, and
- * it opens with no `O_NOFOLLOW`, so a symlink planted at the segment path would
- * receive raw evidence outside the private directory. Bundles hold unredacted
- * commands and intent, so the destination has to be verified at open time, on the
- * descriptor nobody can swap afterwards.
+ * `appendFileSync` cannot do either job, and both failures were observed against
+ * the unpatched code before being fixed; see `src/private-store.ts` for why the
+ * rules are asserted on the descriptor rather than requested of the API.
  */
 function appendSegment(path: string, line: string): void {
-  const fd = openSync(
-    path,
-    constants.O_CREAT |
-      constants.O_APPEND |
-      constants.O_WRONLY |
-      constants.O_NOFOLLOW,
-    0o600,
-  );
-  try {
-    if (!fstatSync(fd).isFile())
-      throw new Error("capture segment is not a file");
-    fchmodSync(fd, 0o600);
-    writeSync(fd, line);
-  } finally {
-    closeSync(fd);
-  }
+  appendPrivateLine(path, line);
 }
 
 /**
@@ -559,9 +537,9 @@ export function writeCapture(input: CaptureInput): CaptureResult {
     try {
       appendSegment(newest, line);
       return { ok: true, bytes, segment: newest };
-    } catch {
+    } catch (error) {
       return refuse(
-        "unwritable",
+        segmentFailure(error),
         `Could not append to ${newest}. The bundle is not half-written.`,
       );
     }
@@ -577,23 +555,54 @@ export function writeCapture(input: CaptureInput): CaptureResult {
 
   const target = join(directory, segmentName(sequence));
   // Segments are numbered once and never reused: a name that already exists means
-  // the directory and this process disagree about what is recorded, and overwriting
-  // would destroy evidence rather than add to it.
-  if (existsSync(target))
+  // the directory and this process disagree about what is recorded, and a symlink
+  // planted at the next segment path must be refused rather than skipped or followed.
+  let existingTarget: ReturnType<typeof lstatSync> | undefined;
+  try {
+    existingTarget = lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      return refuse(
+        "unwritable",
+        `Could not inspect ${target}. The bundle is not half-written.`,
+      );
+  }
+  if (existingTarget !== undefined) {
+    if (existingTarget.isSymbolicLink())
+      return refuse(
+        "symlink_refused",
+        `${target} is a symlink; evidence is not written through a symlink.`,
+      );
     return refuse(
       "unwritable",
       `${target} already exists; refusing to overwrite recorded evidence.`,
     );
+  }
 
   try {
     appendSegment(target, line);
     return { ok: true, bytes, segment: target };
-  } catch {
+  } catch (error) {
     return refuse(
-      "unwritable",
+      segmentFailure(error),
       `Could not write ${target}. The bundle is not half-written.`,
     );
   }
+}
+
+/**
+ * Why an append failed, in capture's vocabulary.
+ *
+ * A symlink planted at a segment path is reported as `symlink_refused` rather than
+ * `unwritable`, because the two need different answers from an operator: one is a
+ * disk or permission problem, the other is evidence that something tried to move raw
+ * commands outside the private store.
+ */
+function segmentFailure(error: unknown): CaptureFailure {
+  return error instanceof PrivateStoreError &&
+    error.failure === "symlink_refused"
+    ? "symlink_refused"
+    : "unwritable";
 }
 
 export interface CapturedBundle extends CaptureBundle {

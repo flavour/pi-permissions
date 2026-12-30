@@ -135,6 +135,23 @@ request body it received was identical to the recorded payload byte for byte —
 the property a reconstruction-based replay would silently fail. It stands in for the
 transport only; it says nothing about how a real endpoint answers.
 
+To derive explicit scenario variants from a capture bundle, run offline or
+explicitly consented live experiments, and compare immutable run manifests for
+drift without touching production configuration:
+
+```sh
+bun scripts/scenario.ts --request <id> --profile minrule-4q-judge-band
+bun scripts/scenario.ts --diff <left-id> <right-id>
+bun scripts/experiment.ts --request <id> --scenario <id> --write
+bun scripts/experiment.ts --request <id> --scenario <id> --live --base-url <url> --acknowledge-live --write
+bun scripts/experiment.ts --compare <left-run-id> <right-run-id>
+```
+
+Scenarios (`<agentDir>/pi-permissions-scenarios/`) and manifests
+(`<agentDir>/pi-permissions-experiments/`) are private (`0700`/`0600`), immutable,
+tamper-checked, and carry no enforcement authority. See
+[`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md).
+
 ## Boundary and limitations
 
 This is an application-level hook, **not a sandbox**. Covered built-in bash calls (including hook-mediated nested execution) must receive an effective rule or human allow. There is no special exemption for nested calls, and they do not establish human intent. Files, executables, aliases/functions, PATH, startup files, symlinks and backend/spawn hooks are not execution-bound. Tool metadata is not final-executor attestation. Supported use assumes the ordinary local Pi shell backend and trusted, non-mutating extension composition. A later hook can mutate an already-approved command; the extension cannot prevent that. Changes observed while awaiting review invalidate approval.

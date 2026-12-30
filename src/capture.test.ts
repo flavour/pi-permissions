@@ -485,6 +485,114 @@ describe("limits bind against the exact bytes", () => {
   });
 });
 
+describe("the private store keeps raw evidence private", () => {
+  /**
+   * A segment that exists before the gate writes to it is the realistic case: the
+   * operator's umask, an explicit chmod, or a restored backup all produce one. It is
+   * also the case that made the mode argument decorative.
+   */
+  it("tightens an existing segment instead of appending to a world-readable one", () => {
+    const directory = captureDirectory(agent);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const path = join(directory, `${CAPTURE_SEGMENT_PREFIX}000001.jsonl`);
+    writeFileSync(path, "");
+    chmodSync(path, 0o644);
+    expect(lstatSync(path).mode & 0o777).toBe(0o644);
+
+    const result = writeCapture({
+      agentDir: agent,
+      retention: RETENTION,
+      bundle: bundle(),
+    });
+    expect(result.ok).toBe(true);
+    // The mode is asserted on the descriptor at write time, so it does not depend on
+    // who created the file or what the umask was when they did.
+    expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    expect(readCaptures(agent).bundles).toHaveLength(1);
+  });
+
+  it("tightens a widened store directory rather than leaving it group-readable", () => {
+    const directory = captureDirectory(agent);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    chmodSync(directory, 0o755);
+    const result = writeCapture({
+      agentDir: agent,
+      retention: RETENTION,
+      bundle: bundle(),
+    });
+    expect(result.ok).toBe(true);
+    expect(lstatSync(directory).mode & 0o777).toBe(0o700);
+  });
+
+  /**
+   * The directory check the suite already has does not cover this: the symlink sits at
+   * the file the store is about to *open*, so verifying the directory proves nothing
+   * about the destination. `appendFileSync` follows it; `O_NOFOLLOW` does not.
+   */
+  it("refuses a segment path that is a symlink, and writes nothing through it", () => {
+    const directory = captureDirectory(agent);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const outside = join(agent, "outside.log");
+    writeFileSync(outside, "INJECTED ");
+    symlinkSync(
+      outside,
+      join(directory, `${CAPTURE_SEGMENT_PREFIX}000001.jsonl`),
+    );
+
+    const result = writeCapture({
+      agentDir: agent,
+      retention: RETENTION,
+      bundle: bundle(),
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.issue.failure).toBe("symlink_refused");
+    expect(readFileSync(outside, "utf8")).toBe("INJECTED ");
+  });
+
+  /**
+   * A rotated segment is opened through the same call, so a symlink planted at the
+   * path rotation is about to create gets the same answer — and the already-filled
+   * segment has to survive untouched, because that is the evidence that exists.
+   */
+  it("refuses a rotated segment whose path is a symlink, keeping the filled segment intact", () => {
+    const directory = captureDirectory(agent);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const size = canonical(bundle()).length + 1;
+    const retention = { ...RETENTION, maxFileBytes: size };
+    expect(
+      writeCapture({ agentDir: agent, retention, bundle: bundle() }).ok,
+    ).toBe(true);
+
+    const outside = join(agent, "outside.log");
+    writeFileSync(outside, "INJECTED ");
+    symlinkSync(
+      outside,
+      join(directory, `${CAPTURE_SEGMENT_PREFIX}000002.jsonl`),
+    );
+
+    const rotated = writeCapture({
+      agentDir: agent,
+      retention,
+      bundle: bundle(),
+    });
+    expect(rotated.ok).toBe(false);
+    if (!rotated.ok) expect(rotated.issue.failure).toBe("symlink_refused");
+    expect(readFileSync(outside, "utf8")).toBe("INJECTED ");
+    expect(readCaptures(agent).bundles).toHaveLength(1);
+  });
+
+  it("creates a fresh segment private, whatever the process umask was", () => {
+    const result = writeCapture({
+      agentDir: agent,
+      retention: RETENTION,
+      bundle: bundle(),
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(lstatSync(result.segment).mode & 0o777).toBe(0o600);
+  });
+});
+
 describe("malformed and out-of-band evidence is reported, not skipped", () => {
   function seed(line: string): void {
     const directory = captureDirectory(agent);

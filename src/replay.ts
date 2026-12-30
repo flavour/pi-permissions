@@ -251,30 +251,53 @@ export type OfflineRescore =
  * under. `diverged` is reported when the recomputed verdict disagrees with the
  * recorded one, which means the aggregation itself changed since the decision.
  */
-export function rescoreOffline(bundle: CaptureBundle): OfflineRescore {
-  const thresholds = bundle.configuration.thresholds;
-  const recordedKind = bundle.response.kind;
-  const recordedReason = bundle.response.reasonCode;
+interface ReaggregateHit {
+  readonly reproducible: true;
+  readonly kind: "allow" | "deny" | "defer";
+  readonly reasonCode: string;
+  readonly reason: string;
+  readonly thresholds: Readonly<Record<string, number>>;
+}
 
-  if (bundle.configuration.aggregation === null)
-    return {
-      reproducible: false,
-      reason: "no model computation was attributed to this decision",
-    };
+/**
+ * Re-score a recorded reading under the band recorded with it.
+ *
+ * Exported because an experiment re-scores evidence the same way a replay does, and
+ * two private copies of these dispatch rules is how one of them ends up crediting a
+ * verdict to a band that never produced it. Nothing here reads today's profile: the
+ * caller supplies the band, and a band it does not recognise is refused rather than
+ * approximated.
+ */
+export interface ReaggregateInput {
+  readonly aggregation: string;
+  readonly thresholds: Readonly<Record<string, number>>;
+  /** The verdict that was recorded, so a divergence can be reported. */
+  readonly recordedKind: string;
+  readonly recordedReasonCode: string;
+  readonly readings: Readonly<Record<string, number>> | null;
+  readonly choices: Readonly<Record<string, unknown>> | null;
+}
 
-  if (bundle.configuration.aggregation === "min-rule-named-veto-v1") {
-    const readings = bundle.response.readings;
+export type Reaggregate =
+  | ReaggregateHit
+  | { readonly reproducible: false; readonly reason: string };
+
+export function reaggregate(input: ReaggregateInput): Reaggregate {
+  const { thresholds } = input;
+
+  if (input.aggregation === "min-rule-named-veto-v1") {
+    const readings = input.readings;
     if (readings === null)
       return {
         reproducible: false,
-        reason: `no readings were taken (${bundle.response.reasonCode})`,
+        reason: `no readings were taken (${input.recordedReasonCode})`,
       };
     const allow = thresholds.allow;
     const deny = thresholds.deny;
     if (allow === undefined || deny === undefined)
       return {
         reproducible: false,
-        reason: "the bundle recorded no min-rule band to re-score against",
+        reason: "the recording has no min-rule band to re-score against",
       };
     const verdict = aggregate(readings, { allow, deny });
     const reason =
@@ -294,25 +317,22 @@ export function rescoreOffline(bundle: CaptureBundle): OfflineRescore {
             : verdict.reason,
       reason,
       thresholds: { allow, deny },
-      diverged: verdict.kind !== recordedKind,
     };
   }
 
-  if (bundle.configuration.aggregation === "choice-argmax-v1") {
-    const label = bundle.response.choices?.decision as
-      | DecisionLabel
-      | undefined;
-    const distribution = bundle.response.readings ?? {};
+  if (input.aggregation === "choice-argmax-v1") {
+    const label = input.choices?.decision as DecisionLabel | undefined;
+    const distribution = input.readings ?? {};
     if (label === undefined)
       return {
         reproducible: false,
-        reason: "the bundle recorded no categorical answer to re-score",
+        reason: "the recording has no categorical answer to re-score",
       };
     const { allow, unsafeMax, block } = thresholds;
     if (allow === undefined || unsafeMax === undefined || block === undefined)
       return {
         reproducible: false,
-        reason: "the bundle recorded no categorical band to re-score against",
+        reason: "the recording has no categorical band to re-score against",
       };
     const verdict = aggregateChoice(label, distribution, {
       allow,
@@ -326,14 +346,54 @@ export function rescoreOffline(bundle: CaptureBundle): OfflineRescore {
       reasonCode: verdict.reasonCode,
       reason: `the model answered \`${label}\` with probability ${probability.toFixed(2)}: ${decisionLabelPhrase(label)}`,
       thresholds: { allow, unsafeMax, block },
-      diverged:
-        verdict.kind !== recordedKind || verdict.reasonCode !== recordedReason,
     };
   }
 
   return {
     reproducible: false,
-    reason: `unsupported aggregation ${bundle.configuration.aggregation}`,
+    reason: `unsupported aggregation ${input.aggregation}`,
+  };
+}
+
+/**
+ * Re-score a captured reading locally, against the thresholds recorded with it.
+ *
+ * The threshold map recorded in the bundle is authoritative here, not the profile
+ * as configured now: reproducing a decision means using the band it was made
+ * under. `diverged` is reported when the recomputed verdict disagrees with the
+ * recorded one, which means the aggregation itself changed since the decision.
+ */
+export function rescoreOffline(bundle: CaptureBundle): OfflineRescore {
+  const aggregation = bundle.configuration.aggregation;
+  if (aggregation === null)
+    return {
+      reproducible: false,
+      reason: "no model computation was attributed to this decision",
+    };
+
+  const verdict = reaggregate({
+    aggregation,
+    thresholds: bundle.configuration.thresholds,
+    recordedKind: bundle.response.kind,
+    recordedReasonCode: bundle.response.reasonCode,
+    readings: bundle.response.readings,
+    choices: bundle.response.choices,
+  });
+  if (!verdict.reproducible)
+    return { reproducible: false, reason: verdict.reason };
+
+  const diverged =
+    bundle.configuration.aggregation === "choice-argmax-v1"
+      ? verdict.kind !== bundle.response.kind ||
+        verdict.reasonCode !== bundle.response.reasonCode
+      : verdict.kind !== bundle.response.kind;
+  return {
+    reproducible: true,
+    kind: verdict.kind,
+    reasonCode: verdict.reasonCode,
+    reason: verdict.reason,
+    thresholds: verdict.thresholds,
+    diverged,
   };
 }
 

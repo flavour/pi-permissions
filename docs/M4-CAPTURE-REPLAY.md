@@ -1,8 +1,9 @@
-# M4a/M4b — Durable evidence capture, and offline replay
+# M4a/M4b/M4c — Durable evidence capture, offline replay, and scenario experiments
 
-Implemented 2026-11-17. Scope: **M4a** (capture + privacy contract) and **M4b**
-(explain + offline re-score). M4c–M4e are not implemented; see
-[What is not here](#what-is-not-here).
+Implemented 2026-11-17 (M4a/M4b) and 2026-12-30 (M4c). Scope: **M4a** (capture +
+privacy contract), **M4b** (explain + offline re-score), and **M4c** (derived
+scenarios, repeatable experiments, immutable manifests, and drift comparison).
+M4d–M4e are not implemented; see [What is not here](#what-is-not-here).
 
 Two rules drove every decision in this milestone:
 
@@ -249,10 +250,77 @@ assessment/model explanation through `visible()` (the same helper the approval p
 uses), so a recorded terminal-escape sequence cannot retarget the terminal that is
 showing the explanation. Nothing is passed through a shell.
 
+## M4c: derived scenarios, repeatable experiments, and drift comparison
+
+`src/private-store.ts`, `src/scenario.ts`, `src/experiment.ts`,
+`scripts/scenario.ts`, and `scripts/experiment.ts`.
+
+All three private stores (captures, scenarios, experiment manifests) share
+`src/private-store.ts`: `0700` directory tightened on every write, `0600` files
+opened with `O_NOFOLLOW` (and `O_EXCL` for immutable scenarios/manifests, so there
+are no temp files and existing baselines cannot be overwritten).
+
+### Derived scenarios (`scripts/scenario.ts`)
+
+A derived scenario (`pi-permissions-scenario/1`) is stored under
+`<agentDir>/pi-permissions-scenarios/<scenarioId>.json` where `scenarioId` is the
+SHA-256 content hash of the scenario body. Hand-edited artifacts fail verification
+as `tampered`.
+
+```sh
+bun scripts/scenario.ts --request <id> --experiment overrides.json
+bun scripts/scenario.ts --request <id> --profile minrule-4q-judge-band --note "band test"
+bun scripts/scenario.ts --from-scenario <id> --cwd /tmp/other-worktree
+bun scripts/scenario.ts --list
+bun scripts/scenario.ts --show <scenario-id>
+bun scripts/scenario.ts --diff <left-id> <right-id>
+```
+
+Allowed override fields (validated strictly by `experimentSchema`; `command` is
+rejected because a different command is a different call): `profile`, `cwd`,
+`intent`, `facts`, `maxPayloadTokens`, `floors` (`gate` | `measurement`), `note`.
+User-authored `intent` sets `intentSource: "scenario-override"` and authored
+`facts` set `factsVerified: false` — experimental assumptions, never verified
+human authority.
+
+### Repeatable experiments & drift comparison (`scripts/experiment.ts`)
+
+An experiment manifest (`pi-permissions-experiment-run/1`) is stored under
+`<agentDir>/pi-permissions-experiments/<runId>.json` when `--write` is passed.
+
+```sh
+# Offline default: re-aggregates compatible recorded readings, contacts nothing
+bun scripts/experiment.ts --request <id> --scenario <s1> --scenario <s2> --write
+
+# Explicit live run: previews raw private context and refuses without --acknowledge-live
+bun scripts/experiment.ts --request <id> --scenario <s1> \
+  --live --base-url http://127.0.0.1:7011 --acknowledge-live --write
+
+bun scripts/experiment.ts --list
+bun scripts/experiment.ts --show <run-id>
+bun scripts/experiment.ts --replay <run-id>           # offline only; never re-runs live
+bun scripts/experiment.ts --compare <run-1> <run-2>   # comparability + outcome/reading drift
+```
+
+- **Offline compatibility:** only threshold-only profile switches with matching
+  model, state kind, question text/version, and aggregation (and unchanged call
+  context) may re-aggregate recorded readings offline. Any change to command
+  context, budget, question text, state kind, or model — including across chained
+  scenarios — returns `recorded_unavailable` and stays out of verdict denominators.
+- **Live opt-in & operational controls:** requires per-variant `LiveConsent` bound
+  to the exact endpoint URL, rejects basic-auth URLs, reads optional credentials
+  only from `MODEL_API_KEY` (never persisted in manifests), performs zero
+  automatic retries, shares bounded concurrency (`--concurrency`, default 1) and a
+  circuit breaker across the run, and records cancellation (`cancelled`) and
+  model-identity mismatches (`served_model_mismatch`) separately from denials.
+- **Comparability & drift:** every manifest records `payloadJson`, `payloadHash`,
+  validated readings/choices, latency, `servedModel`, and explicit
+  `serverBuildMetadata: null`. `--compare` separates environment/contract changes
+  (`incomparable`) from repeated-run variance and labels live runs
+  `partially_comparable` rather than claiming bit-for-bit reproducibility.
+
 ## What is not here
 
-- **M4c scenario variants.** No `--variant`, no live-run harness. The CLI's `--live`
-  is a single resend of one recorded request, not a repeatable experiment runner.
 - **M4d corpus intake.** No dataset is built from bundles yet. Bundles are raw, so
   intake has to decide masking and rights before anything becomes a corpus; that is
   M4d's decision, not a default here.
@@ -260,7 +328,8 @@ showing the explanation. Nothing is passed through a shell.
 - **M4e reports.** None.
 - **Server/build metadata.** `response.servedModel` is recorded, and that is the
   endpoint's own claim. A model name is not a reproducible server build; nothing
-  here can pin the build that answered. Bundles do not pretend otherwise.
+  here can pin the build that answered. Bundles and experiment manifests do not
+  pretend otherwise.
 - **Retention pruning for bundles.** Rotation exists (segment per `maxFileBytes`);
   age-based deletion does not. Deleting evidence needs an explicit operator action.
 
