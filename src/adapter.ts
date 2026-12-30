@@ -98,20 +98,26 @@ export function createModelConsultant(
     ...(deps.controls ? { controls: deps.controls } : {}),
   });
 
-  const ask = (request: BashRequest, signal?: AbortSignal) =>
+  const ask = (
+    request: BashRequest,
+    branch: string | undefined,
+    signal?: AbortSignal,
+  ) =>
     judge.propose(
       {
         toolName: "bash",
         command: request.command,
         cwd: request.cwd,
-        branch: deps.getBranch?.(),
+        branch,
         userMessage: request.userIntent,
+        factsVerified: request.executionContext.verified,
       },
       signal,
     );
 
   return async (request, signal) => {
     try {
+      const branch = deps.getBranch?.();
       let proposal: ModelProposal;
       let shared = false;
       const share = deps.share;
@@ -125,15 +131,26 @@ export function createModelConsultant(
         );
         const sharedWork = share.run(
           key,
-          (joinedSignal) => ask(request, joinedSignal),
+          (joinedSignal) => ask(request, branch, joinedSignal),
           signal,
         );
         proposal = await sharedWork.promise;
         shared = sharedWork.joined || sharedWork.joiners() > 1;
       } else {
-        proposal = await ask(request, signal);
+        proposal = await ask(request, branch, signal);
       }
-      return toAssessment(proposal, mode, shared);
+      const context: ModelContextSnapshot = {
+        toolName: "bash",
+        command: request.command,
+        cwd: request.cwd,
+        branch: branch ?? null,
+        userMessage: request.userIntent ?? null,
+        intentSource: request.userIntent === undefined ? null : "interactive",
+        facts: [],
+        factsVerified: request.executionContext.verified,
+        maskedShapes: proposal.outbound.maskedShapes,
+      };
+      return toAssessment(proposal, mode, shared, context);
     } catch {
       // No message text: transport detail can echo request content.
       return {

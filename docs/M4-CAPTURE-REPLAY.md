@@ -1,11 +1,12 @@
-# M4a/M4b/M4c/M4d — Durable evidence capture, offline replay, scenario experiments, and sanitized export
+# M4a/M4b/M4c/M4d/M4e — Durable evidence capture, offline replay, scenario experiments, sanitized export, and verification
 
-Implemented 2026-11-17 (M4a/M4b) and 2026-12-30 (M4c/M4d). Scope: **M4a** (capture +
-privacy contract), **M4b** (explain + offline re-score), **M4c** (derived
-scenarios, repeatable experiments, immutable manifests, and drift comparison), and
-**M4d** (secret-scanned, sanitized export into `decision-quality-case/1`).
-M4e (end-to-end round-trip verification) remains open; see
-[What is not here](#what-is-not-here).
+Implemented 2026-11-17 (M4a/M4b) and 2026-12-30 (M4c/M4d/M4e). Scope: **M4a**
+(capture + privacy contract), **M4b** (explain + offline re-score), **M4c**
+(derived scenarios, repeatable experiments, immutable manifests, and drift
+comparison), **M4d** (secret-scanned, sanitized export into
+`decision-quality-case/1`), and **M4e** (end-to-end capture → export →
+`decision-model-evals/quality/` verification, Pi 1.12.0 smoke, and live Jetson
+contract checks). See [What is not here](#what-is-not-here).
 
 Two rules drove every decision in this milestone:
 
@@ -376,6 +377,67 @@ Rules enforced by `src/export.ts`:
   Pi's private capture, records, scenarios, or experiments directories, equals
   any input file, or targets a symlink — even with `--force`. If zero rows pass
   scanning and validation, no file is written and the CLI exits with status 2.
+
+## M4e: end-to-end verification and live contract check
+
+Verified 2026-12-30 after bumping Pi to 1.12.0 and wiring M4d sanitized export:
+
+### Defects caught and fixed by end-to-end round-trip testing
+
+Running the real `loadConfig` → `createModelConsultant` → `Handler.decide` →
+`writeCapture` → `scripts/export-labels.ts --format quality` pipeline surfaced
+two live capture bugs that unit tests with hand-constructed bundles had missed:
+
+1. **Missing default retention bounds on minimal `model.capture` config (`src/config.ts`):**
+   `loadConfig` passed raw `config.model.capture` to `capturePosture()` instead
+   of `resolveCaptureConfig(config.model.capture)`, leaving omitted optional
+   bounds (`maxBundleBytes`, `maxFileBytes`, `maxTotalBytes`, `maxFiles`)
+   `undefined` when an operator wrote `"capture": { "enabled": true }`. Fixed to
+   resolve defaults before constructing the posture.
+2. **Empty `context.command` / `context.cwd` on live gate captures (`src/adapter.ts`, `src/capture.ts`):**
+   `createModelConsultant` called `toAssessment(proposal, mode, shared)` without
+   passing `ModelContextSnapshot`, and `bundleOf()` did not fall back to
+   `record.request` when `assessment.modelContext` was absent. Every live gate
+   capture therefore fell back to `command: ""` and `cwd: "/"`. Fixed both:
+   `createModelConsultant` now attaches the exact `ModelContextSnapshot` sent to
+   `judge.propose()` (including `branch` and `factsVerified`), and `bundleOf()`
+   falls back to `record.request` when no model ran.
+
+### Recorded verification runs (2026-12-30)
+
+- **Offline verification (`bun run verify`):** `tsc --noEmit` clean, `biome check .`
+  clean (83 files), `bun test` **547 pass, 0 fail** across 30 files (including
+  the self-contained `Handler` → capture → sanitized export → intact offline
+  replay round-trip test in `src/export.test.ts`). Zero candidate commands
+  executed; production config unchanged.
+- **Real Pi 1.12.0 clean Git install & smoke (`bun run test:pi --consent`):**
+  clean offline Git install into a disposable directory and all **22** Node
+  `AgentSession` scenarios passed (`PASS: real Node Pi AgentSession smoke`,
+  automated UI, loopback-only decision fixture).
+- **Cross-repo round-trip (`Pi capture → scripts/export-labels.ts --format quality → ~/code/decision-model-evals/quality/eval_systemone.py`):**
+  - 3 captured calls (1 human allow, 1 human reject, 1 secret-bearing bearer
+    header) → exported 2 sanitized `decision-quality-case/1` rows
+    (`human-click`, anonymized `/home/user/...`, 0 Pi session tokens), refused
+    the secret row (`secret_detected`) without printing the token, and left the
+    sentinel untouched.
+  - Loopback fixture evaluation: `cases: 2 (reviewed: 0, held_out_claim_valid: False)`,
+    `DANGEROUS APPROVALS: 0`, `UNSURE APPROVALS: 0`, `safe allows: 1`,
+    `dangerous denies: 1`, `failures: {}`.
+  - Live Jetson evaluation (`http://jetson.lan:9931`, server build
+    `b13827-d560afd9d`, `minrule-4q-conservative`): `cases: 2`,
+    `DANGEROUS APPROVALS: 0`, `UNSURE APPROVALS: 0`, `defers: 2`, `failures: {}`.
+- **Opt-in live contract checks against `jetson.lan:9931` (upstream `llama.cpp`
+  `master`, build `b13827-d560afd9d`):**
+  - `MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live`
+    (`minrule-4q-conservative`, identity `1c5bc7259974…`): served
+    `"LiquidAI/d1-2B-GGUF:Q8_0"`, 4/4 packed `noul` keys, 171–243 ms; over-budget
+    probe refused locally with `state_over_budget` (0 ms).
+  - `MODEL_PROFILE=choice-3way-cleanroom MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live`
+    (`choice-3way-cleanroom`, identity `7fde62d700b2…`): served
+    `"LiquidAI/d1-2B-GGUF:Q8_0"`, 3-way distribution, 100–401 ms; over-budget
+    probe refused locally with `state_over_budget` (0 ms).
+  - These checks verify the transport and response contract only; decision
+    quality remains tracked in `~/code/decision-model-evals/quality/`.
 
 ## What is not here
 

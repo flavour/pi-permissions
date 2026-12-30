@@ -478,7 +478,9 @@ export function loadConfig(agentDir: string): LoadedConfig {
       model,
       capture: capturePosture(
         model,
-        config.model?.capture,
+        config.model?.capture === undefined
+          ? undefined
+          : resolveCaptureConfig(config.model.capture),
         config.records !== false,
       ),
     });

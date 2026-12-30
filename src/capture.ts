@@ -737,6 +737,25 @@ export function bundleOf(fields: {
   // that failed to resolve behaves as off, and the reason why lives in the
   // configuration rather than in the bundle.
   const mode = posture.state === "ready" ? (posture.mode ?? "off") : "off";
+  const baseAssessment = model ?? modelNeverConsulted(record);
+  const assessment: ModelAssessment =
+    baseAssessment.modelContext !== undefined
+      ? baseAssessment
+      : {
+          ...baseAssessment,
+          modelContext: {
+            toolName: "bash",
+            command: record.request.command,
+            cwd: record.request.cwd,
+            branch: null,
+            userMessage: record.request.userIntent ?? null,
+            intentSource:
+              record.request.userIntent === undefined ? null : "interactive",
+            facts: [],
+            factsVerified: record.request.executionContext.verified,
+            maskedShapes: baseAssessment.outbound?.maskedShapes ?? [],
+          },
+        };
   return bundleFromCall({
     now: fields.now,
     mode,
@@ -756,7 +775,7 @@ export function bundleOf(fields: {
       modelClaimedAuthority: model?.authority ?? "none",
       modelClaimedMode: model?.mode ?? "off",
     },
-    assessment: model ?? modelNeverConsulted(record),
+    assessment,
     profile,
     // The configured budget, not the profile's: the bundle records the ceiling
     // this call actually ran under, which is what `state_over_budget` refers to.

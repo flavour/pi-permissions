@@ -1,6 +1,6 @@
 # pi-permissions Implementation Plan
 
-Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16; **M4a, M4b (except three deferred second-generation sub-items), M4c, and M4d (sanitized export) complete**, verified 2026-12-30 ([`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)). Global
+Status: **M0, M1 (conservative core), M2 and M3 (enforce mode, provisional) complete**, verified 2026-11-16; **M4a, M4b (except three deferred second-generation sub-items), M4c, M4d, and M4e complete**, verified 2026-12-30 ([`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md)). Global
 blacklist-first exact rules, immutable snapshots, provenance-qualified
 intent/unknowns, serialized one-shot review, cancellation, and private bounded
 decision records ship, plus an optional **shadow** Decisions Model whose every
@@ -68,7 +68,7 @@ As of **2026-12-30**, repository responsibilities are split cleanly:
 - **`pi-permissions` (this repo):** Pi 1.12.0 bash permission gate, global policy, human review UI, `/v1/systemone` client & resilience, private records, local capture/replay, and sanitized label export. Existing M3/M4c evaluation/experiment scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) remain working here until their `decision-model-evals` replacements are populated, at which point `pi-permissions` can be trimmed back to Pi-local runtime and diagnostics.
 - **`~/code/decision-model-evals/`:** Harness-agnostic **Speed** (`bench/`), **Quality** (`quality/` — curated corpora, leakage-safe held-out splits, cross-model/profile reports), and **Colab Training** (`training/` — dataset prep, SFT / DSPy / weight-space Colab workflows, GGUF verification).
 
-Operator status for `jetson:9931` (2026-12-30): Jetson now runs upstream `llama.cpp` `master` where packed multi-question inference for `d1` has been implemented (replacing the earlier 2026-11-05 private fork). Readings and packing behavior on `master` await a fresh probe in `decision-model-evals/bench/` and an opt-in live check (`MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live`) here.
+Operator status for `jetson:9931` (2026-12-30): Jetson now runs upstream `llama.cpp` `master` (`b13827-d560afd9d`) where packed multi-question inference for `d1` has been implemented (replacing the earlier 2026-11-05 private fork). Verified live on 2026-12-30 via `MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live` for both `minrule-4q-conservative` (`LiquidAI/d1-2B-GGUF:Q8_0`, 4/4 noul keys, 171–243 ms) and `choice-3way-cleanroom` (100–401 ms), plus `state_over_budget` local refusal. Benchmarks and quality corpora live in `decision-model-evals/`.
 
 ## M0 - Standalone skeleton and platform proof
 
@@ -257,8 +257,8 @@ unchanged ✓; a separate documented live command (`scripts/experiment.ts --live
 
 > **Scope transfer (2026-12-30):** Dataset-scale profile/model quality reporting moves to `~/code/decision-model-evals/quality/`. `pi-permissions` retains Pi-local verification (`bun run verify`, `test:pi`, `test:live`, and local capture/replay verification), and once `decision-model-evals/quality/` replaces them, transitional scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) may be trimmed out of `pi-permissions`.
 
-- [ ] Verify end-to-end Pi capture → sanitized export → `decision-model-evals/quality/` evaluation round-trip without executing candidate commands or changing production policy.
-- [ ] Keep `bun run verify` green and re-run real Pi smoke tests (`bun run test:pi --consent`) whenever runtime/capture code changes; record any opt-in live check against Jetson `llama.cpp` `master` separately.
+- [x] Verify end-to-end Pi capture → sanitized export → `decision-model-evals/quality/` evaluation round-trip without executing candidate commands or changing production policy. (Verified 2026-12-30 via self-contained `Handler` → capture → export → replay test in `src/export.test.ts`, plus cross-repo round-trip into `~/code/decision-model-evals/quality/eval_systemone.py` against both loopback fixture and Jetson live; caught and fixed two live capture-pipeline bugs in `src/config.ts` and `src/adapter.ts`/`src/capture.ts`. See [`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md).)
+- [x] Keep `bun run verify` green and re-run real Pi smoke tests (`bun run test:pi --consent`) whenever runtime/capture code changes; record any opt-in live check against Jetson `llama.cpp` `master` separately. (Verified 2026-12-30: `bun run verify` green with 547 tests, clean Git install + 22 Pi 1.12.0 smoke scenarios green, and opt-in live checks recorded in [`docs/M4-CAPTURE-REPLAY.md`](docs/M4-CAPTURE-REPLAY.md).)
 
 Session-scoped grants are not part of M4: evaluation does not need additional
 authority. Consider them later as an independent design with narrow explicit scope,
