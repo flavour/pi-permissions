@@ -1,6 +1,6 @@
 # pi-permissions
 
-Standalone **Pi 1.5.2** built-in bash gate: global exact rules followed by one-shot
+Standalone **Pi 1.12.0** built-in bash gate: global exact rules followed by one-shot
 human review. No hub dependency and no Bun runtime dependency. An optional
 **Decisions Model** can annotate a review with a proposal. In `shadow` (the
 default) it has **no authority** — a model `allow` never runs a command and a model
@@ -66,7 +66,7 @@ Optional, off by default, and configured under `model`:
 - Operational controls: bounded endpoint concurrency, a queue with a wait deadline, a circuit breaker so a dead endpoint cannot add its timeout to every command, and model-only in-flight deduplication that shares **computation** and never an approval, review or record.
 - Deterministic rules and floors still run with the endpoint down or the breaker open.
 
-**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile). This repo stays focused on the Pi 1.5.2 runtime gate and Pi-local capture/replay diagnostics; harness-agnostic **Speed** (`bench/`), **Quality** (`quality/`), and **Colab Training** (`training/`) for decision models live in the sibling repository `~/code/decision-model-evals/` (including `jetson.lan:9931`, running upstream `llama.cpp` `master` with D1 packed inference as of 2026-12-30).
+**No profile is `operational`; all are provisional.** A profile becomes a *candidate* for autonomous blocking only on measured evidence from *your own* reviewed decisions, and the tooling refuses to report anything else — see [Evaluating a profile](#evaluating-a-profile). This repo stays focused on the Pi 1.12.0 runtime gate and Pi-local capture/replay diagnostics; harness-agnostic **Speed** (`bench/`), **Quality** (`quality/`), and **Colab Training** (`training/`) for decision models live in the sibling repository `~/code/decision-model-evals/` (including `jetson.lan:9931`, running upstream `llama.cpp` `master` with D1 packed inference as of 2026-12-30).
 
 Inspect live posture with `/permissions`: mode, profile and identity, endpoint health, breaker state, review queue depth, last reason. Reading raw records is not required.
 
@@ -160,7 +160,7 @@ Other tools, subagents/external processes, direct tool `.execute()`, extension `
 
 ## Development and verification
 
-Pinned Bun 1.4.4; Node >=22 for runtime; Pi development types 1.5.2.
+Pinned Bun 1.4.4; Node >=22 for runtime; Pi development types 1.12.0.
 
 ```sh
 bun install --frozen-lockfile

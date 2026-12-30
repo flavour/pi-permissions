@@ -1,8 +1,8 @@
-# Pi 1.5.2 platform boundary and opt-in smoke
+# Pi 1.12.0 platform boundary and opt-in smoke
 
 ## Reproduce
 
-Prerequisites: Linux, normal Node (tested with v24.22.1), Bun (tested with 1.4.4), Git, and an installed **Pi 1.5.2**. This is an opt-in integration smoke, not part of ordinary offline unit tests:
+Prerequisites: Linux, normal Node (tested with v24.22.1), Bun (tested with 1.4.4), Git, and an installed **Pi 1.12.0**. This is an opt-in integration smoke, not part of ordinary offline unit tests:
 
 ```sh
 PI_PERMISSIONS_SMOKE=1 bun scripts/pi-smoke.ts
@@ -10,7 +10,7 @@ PI_PERMISSIONS_SMOKE=1 bun scripts/pi-smoke.ts
 bun scripts/pi-smoke.ts --consent
 ```
 
-The default host is `~/.pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent`. Override its package root with `PI_SMOKE_HOST`. Wrong host versions fail before execution. Without consent the script exits 2.
+The default host is `~/.pi/agent/install/releases/1.12.0/node_modules/@earendil-works/pi-coding-agent`. Override its package root with `PI_SMOKE_HOST`. Wrong host versions fail before execution. Without consent the script exits 2.
 
 The Bun coordinator launches the installed CLI and SDK in **normal Node subprocesses**. It never calls `prompt`, invokes a provider, or sends a model request. It seeds explicitly synthetic assistant history through `SessionManager`, then calls the real `AgentSession.extensionRunner.createToolContext(...).executeTool('bash', ...)` nested-tool path. This is not a direct call to the gate handler and not a real model-issued top-level call. Pi requires an issuing assistant message even for nested calls; an empty session returns `No assistant message issued this call` before tool hooks.
 
@@ -20,7 +20,7 @@ The Bun coordinator launches the installed CLI and SDK in **normal Node subproce
 
 The script copies tracked and untracked non-ignored working-tree files to a disposable Git repository, so uncommitted package/source changes are tested. It waits up to 60 seconds for `package.json` and `src/extension.ts`. It does not commit or modify the real repository.
 
-Pi 1.5.2's `dist/utils/git.js` does **not** accept `git:file://...`: the generic parser accepts http(s), ssh, git protocols or recognized hosted sources. To test a genuine managed Git install without a server, the script invokes:
+Pi 1.12.0's `dist/utils/git.js` does **not** accept `git:file://...`: the generic parser accepts http(s), ssh, git protocols or recognized hosted sources. To test a genuine managed Git install without a server, the script invokes:
 
 ```text
 node <installed-pi>/dist/bundle/cli.js install git:https://smoke.invalid/owner/package

@@ -65,7 +65,7 @@ Important findings already established:
 
 As of **2026-12-30**, repository responsibilities are split cleanly:
 
-- **`pi-permissions` (this repo):** Pi 1.5.2 bash permission gate, global policy, human review UI, `/v1/systemone` client & resilience, private records, local capture/replay, and sanitized label export. Existing M3/M4c evaluation/experiment scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) remain working here until their `decision-model-evals` replacements are populated, at which point `pi-permissions` can be trimmed back to Pi-local runtime and diagnostics.
+- **`pi-permissions` (this repo):** Pi 1.12.0 bash permission gate, global policy, human review UI, `/v1/systemone` client & resilience, private records, local capture/replay, and sanitized label export. Existing M3/M4c evaluation/experiment scripts (`compare-profiles.ts`, `measure-enforcement.ts`, `scenario.ts`, `experiment.ts`) remain working here until their `decision-model-evals` replacements are populated, at which point `pi-permissions` can be trimmed back to Pi-local runtime and diagnostics.
 - **`~/code/decision-model-evals/`:** Harness-agnostic **Speed** (`bench/`), **Quality** (`quality/` — curated corpora, leakage-safe held-out splits, cross-model/profile reports), and **Colab Training** (`training/` — dataset prep, SFT / DSPy / weight-space Colab workflows, GGUF verification).
 
 Operator status for `jetson:9931` (2026-12-30): Jetson now runs upstream `llama.cpp` `master` where packed multi-question inference for `d1` has been implemented (replacing the earlier 2026-11-05 private fork). Readings and packing behavior on `master` await a fresh probe in `decision-model-evals/bench/` and an opt-in live check (`MODEL_BASE_URL=http://jetson.lan:9931 bun run test:live`) here.
@@ -77,8 +77,8 @@ Goal: a minimal independently installable package and a verified enforcement sea
 - [x] Record source revisions and licenses; create the reuse ledger and necessary notices as material is copied.
 - [x] Add `package.json` named `pi-permissions`, explicit TypeScript extension entry, exact dependencies, Bun lockfile, strict TypeScript config, and a pinned development toolchain. No workspace catalogs, pnpm/Vitest requirement, or cross-checkout imports.
 - [x] Add `bun run check`, `bun test`, formatting/linting, and `bun run verify`. Tests use `bun:test`; type checking runs separately. Keep live tests out of default discovery/verification.
-- [x] Use Pi 1.5.2 development types. Follow host peer-package conventions without bundling Pi. Runtime code uses Node-compatible APIs; dev tooling may use Bun.
-- [x] Read Pi 1.5.2 extension/package docs and relevant examples/source. Establish the supported built-in bash path, current cwd, effective shell prefix/backend, hook mutation/order, provenance events, and cancellation behavior.
+- [x] Use Pi 1.12.0 development types. Follow host peer-package conventions without bundling Pi. Runtime code uses Node-compatible APIs; dev tooling may use Bun.
+- [x] Read Pi 1.12.0 extension/package docs and relevant examples/source. Establish the supported built-in bash path, current cwd, effective shell prefix/backend, hook mutation/order, provenance events, and cancellation behavior.
 - [x] Implement an active minimal bash-only gate: every covered call asks a human or blocks without a usable UI. Config/handler failures cannot unregister/bypass it. Leave all other tools unchanged.
 - [x] Show startup activation and supported runtime/mode status. Unsupported runtime must not masquerade as a healthy protected session; verify how the supported-version check behaves under load failure.
 - [x] Create a disposable, explicitly approved local Pi smoke fixture. Demonstrate rejection creates no sentinel and approval creates only the intended harmless sentinel; use timeouts and isolated temp directories.
@@ -87,7 +87,7 @@ Goal: a minimal independently installable package and a verified enforcement sea
 Exit checks: **all met** — evidence in [`docs/REUSE.md`](docs/REUSE.md) and [`docs/PI-PLATFORM.md`](docs/PI-PLATFORM.md); the Pi smoke asserts rejection leaves no sentinel and approval writes only the intended one.
 
 - Offline verify passes; the package has no hub runtime/dependency import.
-- A real Pi 1.5.2 rejected bash call does not execute; headless unresolved calls do not execute.
+- A real Pi 1.12.0 rejected bash call does not execute; headless unresolved calls do not execute.
 - Document plugin-absence/load-failure limitations and execution paths not covered. A mock hook unit test is not enough evidence for this milestone.
 
 ## M1 - Deterministic policy and usable human review
@@ -282,7 +282,7 @@ bun run check
 bun test
 bun run verify               # offline: typecheck, lint/format, tests, schema consistency
 MODEL_BASE_URL=http://host:port bun run test:live  # opt-in synthetic requests to configured live endpoint
-bun run test:pi              # opt-in disposable Pi 1.5.2 runtime/install smoke tests
+bun run test:pi              # opt-in disposable Pi 1.12.0 runtime/install smoke tests
 bun run evaluate            # text-only corpus evaluation, explicit profile/endpoint
 ```
 

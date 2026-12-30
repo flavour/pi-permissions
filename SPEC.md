@@ -2,7 +2,7 @@
 
 Status: implementation handoff, 2026-11-14. This document specifies the new standalone extension; it does not claim that it is implemented.
 
-> **Repo-boundary update (2026-12-30):** `pi-permissions` focuses on the **Pi 1.5.2 runtime gate and Pi-local operator tooling** (policy, human review, `/v1/systemone` client/resilience, private records, capture/replay, and sanitized label export). Harness-agnostic **Speed benchmarks, Quality evaluation corpora/reports, and Colab Training** live in the sibling repository `~/code/decision-model-evals/` (`bench/`, `quality/`, `training/`). Existing M3/M4c evaluation scripts in `pi-permissions` stay functional until their `decision-model-evals` replacements are populated and verified.
+> **Repo-boundary update (2026-12-30):** `pi-permissions` focuses on the **Pi 1.12.0 runtime gate and Pi-local operator tooling** (policy, human review, `/v1/systemone` client/resilience, private records, capture/replay, and sanitized label export). Harness-agnostic **Speed benchmarks, Quality evaluation corpora/reports, and Colab Training** live in the sibling repository `~/code/decision-model-evals/` (`bench/`, `quality/`, `training/`). Existing M3/M4c evaluation scripts in `pi-permissions` stay functional until their `decision-model-evals` replacements are populated and verified.
 
 ## 1. Goal and agreed scope
 
@@ -20,7 +20,7 @@ The extension owns enforcement, configuration, model judgment, review presentati
 
 Agreed constraints:
 
-- Support Pi **1.5.2 only**, using `@earendil-works/pi-coding-agent`. No compatibility shims for older versions.
+- Support Pi **1.12.0 only**, using `@earendil-works/pi-coding-agent`. No compatibility shims for older versions.
 - Package/extension name: `pi-permissions`. Install from a Git repository; no npm publishing requirement.
 - Bun manages dependencies, development scripts, tests, and verification. The installed extension runs in Pi's normal Node runtime; no runtime dependency on Bun APIs.
 - Exact dependency versions and a committed Bun lockfile.
@@ -35,17 +35,17 @@ Agreed constraints:
 
 This is an application-level permission gate, not a sandbox or a complete system security boundary. Bash scripts, executables, aliases, startup files, environment, symlinks, and files can change between review and execution. A parser cannot prove arbitrary shell effects safe. Display these limitations in the README.
 
-The supported claim is: while this extension is successfully loaded on the verified Pi 1.5.2 execution path, a covered bash call cannot execute until that exact call receives an effective allow decision. A model failure, absent UI, configuration error, or exception inside the gate must not silently approve it.
+The supported claim is: while this extension is successfully loaded on the verified Pi 1.12.0 execution path, a covered bash call cannot execute until that exact call receives an effective allow decision. A model failure, absent UI, configuration error, or exception inside the gate must not silently approve it.
 
 Do not claim to intercept user-entered `!`/`!!` shell commands, extension `pi.exec`, arbitrary custom tools that spawn commands, external processes, or uncovered file tools. Do not replace Pi's bash executor or implement execution binding/sandboxing in the first revision. Investigate actual shell prefixes and other execution customization before making automatic decisions; unsupported hidden execution context requires human review or an explicit documented user assumption.
 
 Loading the package itself is a prerequisite. If Pi cannot load it, it cannot enforce anything. Installation verification must visibly confirm activation; do not describe a load failure as fail-closed protection. Other extensions may mutate commands or replace bash: verify supported composition, and document unsupported configurations rather than promising enforcement across arbitrary extensions.
 
-### Pi 1.5.2 integration facts
+### Pi 1.12.0 integration facts
 
 The installed docs and implementation were inspected for this handoff. Preserve these facts in implementation tests:
 
-- Use `tool_call` and explicitly return `{ block: true, reason }` for terminal rejection. Returning nothing continues toward execution. In Pi 1.5.2 an uncaught hook exception also blocks execution and becomes a tool error; catching it and returning nothing would introduce a fail-open bug.
+- Use `tool_call` and explicitly return `{ block: true, reason }` for terminal rejection. Returning nothing continues toward execution. In Pi 1.12.0 an uncaught hook exception also blocks execution and becomes a tool error; catching it and returning nothing would introduce a fail-open bug.
 - The standard bash tool receives `command` and optional `timeout`; execution uses the current `ctx.cwd`. Do not use a stale startup `process.cwd()` snapshot.
 - `shellCommandPrefix` is prepended **after** the hook, and a custom spawn hook/backend may further replace command, cwd, or environment. Inspect effective settings/tool provenance where exposed; document any facts that cannot be verified. An extension override named `bash` is not necessarily the standard tool.
 - `event.input` is mutable. A later extension can change an already-approved call, without argument revalidation. Support an audited non-mutating extension configuration; this gate alone cannot prove it observed the final command across arbitrary extensions.
@@ -62,7 +62,7 @@ The implementing agent has read access to:
 1. `~/code/pi-packages/packages/pi-permission-decisions-judge/`: existing state builder, masking, client, aggregation, floor, config, tests, live-check scenarios, and design research.
 2. `~/code/pi-packages/packages/pi-permission-system/`: bash analysis and policy regression cases, approval presentation, and security lessons. Use narrowly selected algorithms/fixtures, not the whole hub.
 3. `~/code/auto-mode/plugins/auto-mode/`: OpenCode plugin, measured Decisions Model experiments, evaluation data, review explanations, and training preparation work.
-4. Installed Pi 1.5.2 docs/source/examples under `~/.pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent/`.
+4. Installed Pi 1.12.0 docs/source/examples under `~/.pi/agent/install/releases/1.12.0/node_modules/@earendil-works/pi-coding-agent/`.
 
 The older judge is a working skeleton, not a definitive spec. Its README/SPEC say dry-run is the default while `src/config.ts` defaults to false; its model pin and some API assumptions are stale. This spec supersedes those decisions. Auto-mode experiments are evidence, not permission to transplant thresholds or OpenCode hooks unchanged.
 
@@ -183,7 +183,7 @@ This is the probe payload, **not** a prescribed production question set. The ser
 
 Supply the entire command, cwd, bounded user-intent context, and only justified execution facts. Never truncate the call and judge the remaining prefix. Reduce optional context first; if the call cannot fit the configured conservative budget, review without sending it. Token estimates are estimates; include question/criteria overhead and server capacity, not just command length. Do not invent a capability-discovery endpoint that the server does not expose.
 
-Authorization evidence comes from the user's own instructions with provenance. Assistant messages, tool results, generated summaries, environment variables, and extension-generated prompts cannot grant authority. Capture/qualify real user input using Pi 1.5.2 events; invalidate/update intent on new input, session changes, branches, and compaction rather than retaining stale instructions. Missing intent is an explicit unknown. Preserve the complete local request separately from any masked model-visible form.
+Authorization evidence comes from the user's own instructions with provenance. Assistant messages, tool results, generated summaries, environment variables, and extension-generated prompts cannot grant authority. Capture/qualify real user input using Pi 1.12.0 events; invalidate/update intent on new input, session changes, branches, and compaction rather than retaining stale instructions. Missing intent is an explicit unknown. Preserve the complete local request separately from any masked model-visible form.
 
 Keep source-project masking for recognized secrets in outbound state. If masking removes meaning material to the decision, require review instead of claiming the masked call was judged faithfully. Do not upload file contents, environment dumps, tool output, or the entire session by default. Optional future evidence expansion needs explicit limits and provenance. A corpus intake of existing files does not authorize sending all of them to the endpoint.
 
@@ -245,7 +245,7 @@ Capture the minimum durable schema early so later corpus work does not require r
 
 Use Bun scripts for `check` (TypeScript checking), `test` (`bun test`), formatting/linting, and `verify` (offline checks). `bun test` does not replace type checking. Live integration/evaluation must be a separate opt-in script so `verify` is repeatable without LAN/server access. Pin the Bun version/toolchain and host development types; do not use workspace catalogs or relative runtime imports into either source repository.
 
-Declare `pi.extensions` explicitly. Host-provided Pi modules are peer/development dependencies, not bundled duplicate runtime dependencies. Pi's packaging docs recommend wildcard peer declarations for host-provided modules; use exact 1.5.2 development pins and an explicit tested-runtime/startup support check rather than installing another host copy to enforce an exact peer. Document the single-version support contract even if the peer declaration follows that convention. Other runtime libraries belong in `dependencies`, because Git installs do not install devDependencies. Test clean Git installation with Pi's real installer and normal runtime, not just importing the source under Bun. The user should not need either source checkout or Bun at extension runtime.
+Declare `pi.extensions` explicitly. Host-provided Pi modules are peer/development dependencies, not bundled duplicate runtime dependencies. Pi's packaging docs recommend wildcard peer declarations for host-provided modules; use exact 1.12.0 development pins and an explicit tested-runtime/startup support check rather than installing another host copy to enforce an exact peer. Document the single-version support contract even if the peer declaration follows that convention. Other runtime libraries belong in `dependencies`, because Git installs do not install devDependencies. Test clean Git installation with Pi's real installer and normal runtime, not just importing the source under Bun. The user should not need either source checkout or Bun at extension runtime.
 
 Package docs must include activation/status verification, global config location, whitelist/blacklist examples with limits, model shadow/enforce behavior, human-review explanations, headless behavior, known uncovered execution paths, and uninstall/rollback. No npm publishing pipeline or monorepo issue-template onboarding is needed.
 
@@ -253,7 +253,7 @@ Package docs must include activation/status verification, global config location
 
 The first dependable standalone release must demonstrate all of the following:
 
-1. Clean Git install loads in Pi 1.5.2, with no permission-system dependency or Bun-only runtime import.
+1. Clean Git install loads in Pi 1.12.0, with no permission-system dependency or Bun-only runtime import.
 2. Every covered bash call is gated before execution; an unresolved/failed gate cannot fall through to execution. Non-bash tools are left unchanged and explicitly out of scope.
 3. Blacklist precedes whitelist; rules are global-only; invalid/missing config cannot disable the gate.
 4. Exact/structured matcher limits and supported grammar are documented and enforced, including adversarial prefix/suffix/redirect/wrapper tests.
@@ -263,7 +263,7 @@ The first dependable standalone release must demonstrate all of the following:
 8. Breaker, bounded endpoint concurrency, timeouts, cancellation, and parallel review races are covered by deterministic tests.
 9. Real endpoint tests verify actual response identity and contract; deterministic/profile evaluations report failures and drift rather than claiming calibration from a smoke test.
 10. Local records retain model proposal, effective decision, provenance, and human feedback without committing raw sensitive material.
-11. Offline `bun run verify` succeeds; live tests and a real Pi 1.5.2 smoke test have separately recorded results and known limitations.
+11. Offline `bun run verify` succeeds; live tests and a real Pi 1.12.0 smoke test have separately recorded results and known limitations.
 
 Later evaluation/training completeness is not a prerequisite for the first shadow-capable milestone. Enabling automatic model decisions requires an explicitly selected, evaluated profile and honest documentation of residual error.
 

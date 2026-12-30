@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const [host, cwd, agentDir] = process.argv.slice(2);
 const pi = await import(pathToFileURL(join(host, "dist/index.js")).href);
-assert.equal(pi.VERSION, "1.5.2", "smoke is pinned to Pi 1.5.2");
+assert.equal(pi.VERSION, "1.12.0", "smoke is pinned to Pi 1.12.0");
 // No prompt/model invocation is made. Nested executeTool uses AgentSession's real pipeline.
 // The only permitted socket is the loopback decision fixture below, and only for
 // the shadow-model scenarios that explicitly ask for it.

@@ -322,7 +322,7 @@ bun scripts/experiment.ts --compare <run-1> <run-2>   # comparability + outcome/
 ## What is not here
 
 - **Curated corpora, cross-model quality reports, and training (moved to `~/code/decision-model-evals/`).**
-  As of 2026-12-30, `pi-permissions` stays focused on the Pi 1.5.2 gate, local
+  As of 2026-12-30, `pi-permissions` stays focused on the Pi 1.12.0 gate, local
   capture/replay, and sanitized export. Harness-agnostic quality corpora/reports
   (`quality/`) and Colab training (`training/`) live in `~/code/decision-model-evals/`.
   Existing M3/M4c scripts (`compare-profiles.ts`, `measure-enforcement.ts`,

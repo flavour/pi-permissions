@@ -95,7 +95,7 @@ export default function install(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     invalidate();
     const config = loadConfig(getAgentDir());
-    const message = `pi-permissions: ACTIVE built-in bash gate; Pi ${VERSION}; mode ${ctx.mode}; config ${config.status}. ${modelStatusText(config)}. ${VERSION === "1.5.2" ? "" : "UNSUPPORTED runtime: bash blocked."}`;
+    const message = `pi-permissions: ACTIVE built-in bash gate; Pi ${VERSION}; mode ${ctx.mode}; config ${config.status}. ${modelStatusText(config)}. ${VERSION === "1.12.0" ? "" : "UNSUPPORTED runtime: bash blocked."}`;
     ctx.ui.setStatus("pi-permissions", message);
     if (ctx.hasUI)
       ctx.ui.notify(message, config.status === "invalid" ? "warning" : "info");
@@ -174,8 +174,8 @@ export default function install(pi: ExtensionAPI): void {
     });
     try {
       const tool = pi.getAllTools().find((entry) => entry.name === "bash");
-      if (VERSION !== "1.5.2")
-        return block("Unsupported Pi runtime; use verified Pi 1.5.2.");
+      if (VERSION !== "1.12.0")
+        return block("Unsupported Pi runtime; use verified Pi 1.12.0.");
       if (
         tool?.sourceInfo.source !== "builtin" ||
         tool.sourceInfo.path !== "builtin:bash"

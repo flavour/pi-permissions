@@ -26,11 +26,11 @@ const host =
   process.env.PI_SMOKE_HOST ??
   join(
     homedir(),
-    ".pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent",
+    ".pi/agent/install/releases/1.12.0/node_modules/@earendil-works/pi-coding-agent",
   );
 const manifest = JSON.parse(await readFile(join(host, "package.json"), "utf8"));
-if (manifest.version !== "1.5.2")
-  throw new Error(`Expected Pi 1.5.2, got ${manifest.version}`);
+if (manifest.version !== "1.12.0")
+  throw new Error(`Expected Pi 1.12.0, got ${manifest.version}`);
 const temp = await mkdtemp(join(tmpdir(), "pi-permissions-smoke-"));
 const home = join(temp, "home");
 const agentDir = join(home, ".pi/agent");
@@ -136,7 +136,7 @@ try {
     ],
     snapshot,
   );
-  // Pi 1.5.2 rejects git:file://. A private Git URL rewrite retains the real Pi Git
+  // Pi 1.12.0 rejects git:file://. A private Git URL rewrite retains the real Pi Git
   // installation path while every Git transfer is local and no server is contacted.
   await writeFile(
     join(home, "gitconfig"),
